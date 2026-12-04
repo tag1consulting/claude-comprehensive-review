@@ -343,7 +343,7 @@ Note: GitHub inline review posting uses `gh api` (see OP: Post inline review in 
    done
    MODEL_OVERRIDES="{}"
    if [[ -n "$MC_SCRIPT" ]]; then
-     # Add one --model '<agent>=<model>' argument for each pair in MODEL_FLAGS.
+     # Replace the arguments after resolve with one --model '<agent>=<model>' for each pair in MODEL_FLAGS. Use none when MODEL_FLAGS is empty.
      MODEL_OVERRIDES=$(bash "$MC_SCRIPT" resolve --model '<agent>=<model>') || MODEL_OVERRIDES="{}"
    else
      echo "WARNING: model-config.sh not found. Model overrides ignored." >&2
