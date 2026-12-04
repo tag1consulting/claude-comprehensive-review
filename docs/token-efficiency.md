@@ -58,7 +58,7 @@ Phase 5 prints a per-agent breakdown of tokens, tool calls, and estimated USD co
 | Model | Resolved model (e.g., "Sonnet", "Opus", "Haiku") |
 | Tokens | Combined token count (`subagent_tokens`). Measured against subagent transcripts, this is the agent's final-turn context size (mostly cache reads), not cumulative usage. The Agent tool returns no input/output/cache breakdown |
 | Tools | Number of tool calls the agent made |
-| Est. Cost | Estimated cost from a blended per-model rate (Opus ~$8/M tokens, Sonnet ~$4/M, Haiku ~$2/M) |
+| Est. Cost | Estimated cost from a blended per-model rate (Opus ~$8/M tokens, Sonnet ~$4/M, Haiku ~$2/M, Fable ~$20/M) |
 
 Costs are blended-rate estimates, not public list prices. Because the token total is a final-turn context size that is mostly cheap cache reads, the blended rates are much lower than list price per token. They were calibrated from about 40 measured subagent transcripts at Opus 5.5 / Sonnet 5.5 / Haiku 4.5 list prices. Per-agent cost measured 2.7–4.5 $/M for Sonnet and 5.8–8.7 $/M for Opus, so treat each figure as roughly ±40%. The Haiku rate rests on a single sample. Run `/cost` for exact figures.
 

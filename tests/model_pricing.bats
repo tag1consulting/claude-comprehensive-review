@@ -87,7 +87,7 @@ teardown() {
 @test "--update preserves blended_rates" {
   PRICING_MOCK_FILE="${FIX}/model-added.md" "$SCRIPT" --update >/dev/null
   run jq -c '.blended_rates' "$PRICING_SNAPSHOT"
-  [ "$output" = '{"opus":8,"sonnet":4,"haiku":2}' ]
+  [ "$output" = '{"opus":8,"sonnet":4,"haiku":2,"fable":20}' ]
 }
 
 # ---------------------------------------------------------------------------
@@ -140,7 +140,7 @@ teardown() {
 @test "blended rates in SKILL.md match model-pricing.json" {
   local snap="${REPO_ROOT}/skills/comprehensive-review/model-pricing.json"
   local skill="${REPO_ROOT}/skills/comprehensive-review/SKILL.md"
-  for fam in Opus Sonnet Haiku; do
+  for fam in Opus Sonnet Haiku Fable; do
     local want got
     want=$(jq -r ".blended_rates.$(echo "$fam" | tr 'A-Z' 'a-z')" "$snap")
     got=$(grep -oE "${fam} blended ~[0-9.]+ USD/M" "$skill" | grep -oE '[0-9.]+' | head -1)
@@ -155,4 +155,16 @@ teardown() {
   [[ "$line" == *"Opus ~\$$(jq -r .blended_rates.opus "$snap")/M"* ]]
   [[ "$line" == *"Sonnet ~\$$(jq -r .blended_rates.sonnet "$snap")/M"* ]]
   [[ "$line" == *"Haiku ~\$$(jq -r .blended_rates.haiku "$snap")/M"* ]]
+  [[ "$line" == *"Fable ~\$$(jq -r .blended_rates.fable "$snap")/M"* ]]
+}
+
+@test "every model model-config.sh allows has a blended rate in model-pricing.json" {
+  local snap="${REPO_ROOT}/skills/comprehensive-review/model-pricing.json"
+  local script="${REPO_ROOT}/skills/comprehensive-review/scripts/model-config.sh"
+  local models m
+  models=$(grep -E '^ALLOWED_MODELS=' "$script" | sed -E 's/.*\((.*)\).*/\1/')
+  [ -n "$models" ]
+  for m in $models; do
+    jq -e --arg m "$m" '.blended_rates | has($m)' "$snap" >/dev/null
+  done
 }

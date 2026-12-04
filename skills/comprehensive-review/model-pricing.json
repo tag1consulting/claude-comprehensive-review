@@ -1,11 +1,12 @@
 {
   "source": "https://platform.claude.com/docs/en/about-claude/pricing.md",
   "calibrated_on": "2026-09-29",
-  "calibration_note": "blended_rates are USD per 1M reported subagent_tokens. subagent_tokens is the agent's final-turn context size (mostly cache reads), so the rate is far below list price. Calibrated from ~40 subagent transcripts at Opus 5.5 / Sonnet 5.5 / Haiku 4.5 list prices. Measured ranges: Sonnet 2.7-4.5, Opus 5.8-8.7 (one outlier 13.4). Haiku rests on one sample and is set at half the Sonnet rate.",
+  "calibration_note": "blended_rates are USD per 1M reported subagent_tokens. subagent_tokens is the agent's final-turn context size (mostly cache reads), so the rate is far below list price. Calibrated from ~40 subagent transcripts at Opus 5.5 / Sonnet 5.5 / Haiku 4.5 list prices. Measured ranges: Sonnet 2.7-4.5, Opus 5.8-8.7 (one outlier 13.4). Haiku rests on one sample and is set at half the Sonnet rate. The fable rate (added 2026-12-04) is not calibrated from transcripts. It is the Opus rate times 2.5, the Fable 5.1 to Opus 5.5 list-price ratio for input, output and cache writes (cache reads differ by only 1.25), so it is an upper estimate.",
   "blended_rates": {
     "opus": 8,
     "sonnet": 4,
-    "haiku": 2
+    "haiku": 2,
+    "fable": 20
   },
   "models": {
     "Claude Fable 5.1": {
