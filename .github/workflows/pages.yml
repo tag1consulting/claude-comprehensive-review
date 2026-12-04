@@ -30,7 +30,7 @@ jobs:
         # SHA bumps via the existing tag1consulting/renovate-config.
         uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7  # v1.348.0
         with:
-          ruby-version: '4.0.9'
+          ruby-version: '4.0.10'
           bundler-cache: true
           working-directory: docs
 
