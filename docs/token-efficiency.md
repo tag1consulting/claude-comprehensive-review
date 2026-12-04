@@ -32,6 +32,8 @@ Run this skill on **Sonnet** — the orchestrator does structured workflow coord
 
 **`--depth normal` (default):** Opus reserved for 2 agents. `--depth deep` promotes 2 more to Opus and roughly doubles cost.
 
+**Model overrides:** the `--model <agent>=<model>` flag and `models.json` files can move an agent to a cheaper or a more expensive model. An override wins over `--depth deep` and over the TIER=tiny model swap. Fable is estimated at about 2.5 times the Opus rate, and that figure is an upper estimate that nobody measured. Check the `Model overrides:` line that the review prints before it starts.
+
 **`--output-file <path>`:** Writes the report to disk during the review session, avoiding a separate follow-up request against a large accumulated context.
 
 **Auto-cheap routing:** TIER=tiny, DOCS_ONLY, and LOW_RISK_CONFIG activate automatically — no flags needed. See [Usage & Flags](usage#auto-cheap-routing) for details.
@@ -55,10 +57,10 @@ Phase 5 prints a per-agent breakdown of tokens, tool calls, and estimated USD co
 | Column | Description |
 |--------|-------------|
 | Agent | Agent name |
-| Model | Resolved model (e.g., "Sonnet", "Opus", "Haiku") |
+| Model | Resolved model (e.g., "Sonnet", "Opus", "Haiku"). A trailing `*` marks a model set by an override |
 | Tokens | Combined token count (`subagent_tokens`). Measured against subagent transcripts, this is the agent's final-turn context size (mostly cache reads), not cumulative usage. The Agent tool returns no input/output/cache breakdown |
 | Tools | Number of tool calls the agent made |
-| Est. Cost | Estimated cost from a blended per-model rate (Opus ~$8/M tokens, Sonnet ~$4/M, Haiku ~$2/M) |
+| Est. Cost | Estimated cost from a blended per-model rate (Opus ~$8/M tokens, Sonnet ~$4/M, Haiku ~$2/M, Fable ~$20/M) |
 
 Costs are blended-rate estimates, not public list prices. Because the token total is a final-turn context size that is mostly cheap cache reads, the blended rates are much lower than list price per token. They were calibrated from about 40 measured subagent transcripts at Opus 5.5 / Sonnet 5.5 / Haiku 4.5 list prices. Per-agent cost measured 2.7–4.5 $/M for Sonnet and 5.8–8.7 $/M for Opus, so treat each figure as roughly ±40%. The Haiku rate rests on a single sample. Run `/cost` for exact figures.
 
