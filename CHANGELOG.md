@@ -7,6 +7,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- **Per-agent model overrides** (#172). You can now run any agent on a different model: `opus`, `sonnet`, `haiku` or `fable`. There are three sources. A source later in this list wins: the user file `~/.claude/comprehensive-review/models.json`, the repo file `.claude/comprehensive-review/models.json`, and the repeatable `--model <agent>=<model>` flag. The built-in table in `SKILL.md` stays the default. An override wins over the model table, over `--depth deep` and over the TIER=tiny model swap. It never changes which agents run. The new helper `skills/comprehensive-review/scripts/model-config.sh` has the commands `resolve`, `list`, `set`, `unset` and `validate`. A bad agent, model or file gives a warning and the review continues. Phase 5 marks an overridden model with `*` and prints a footnote. The review prints a `Model overrides:` line before any agent starts. In `--pr` mode the repo file comes from your own checkout and never from the PR under review. The review warns if the change under review edits the file. Documented in `HELP.md`, `README.md`, `docs/usage.md`, `docs/agents.md` and `docs/token-efficiency.md`. `tests/model_config.bats` is new and `tests/orchestration_contracts.bats` has new contract tests.
+- **Estimated Fable cost rate.** `model-pricing.json`, `SKILL.md` step 7 and `docs/token-efficiency.md` now include a Fable blended rate of 20 USD per million tokens. It is the Opus rate times 2.5, the Fable 5.1 to Opus 5.5 list-price ratio for input, output and cache writes. Nobody measured it, and because cache reads differ by only 1.25 it is an upper estimate. `tests/model_pricing.bats` checks that every model the helper allows has a rate.
+
 ## [1.16.0] - 2026-10-20
 
 This release adds the `--no-cost` flag and lets a local review run without `gh` or `glab`. Thank you to @ram4nd, who wrote both skill changes: the `--no-cost` flag (#158) and the local-mode provider fix (#157). The release also adds a maintainer-gated AI review for fork PRs and corrects the Haiku 5.5 price in the pricing snapshot.

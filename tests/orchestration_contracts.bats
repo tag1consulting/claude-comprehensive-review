@@ -804,3 +804,16 @@ phase4_flags() {
   got=$(grep -E '^ALLOWED_MODELS=' "${SCRIPTS_DIR}/model-config.sh" | sed -E 's/.*\((.*)\).*/\1/')
   [ "$got" = "$want" ]
 }
+
+@test "README.md, HELP.md, docs/usage.md: document --model" {
+  grep -q '^| `--model <agent>=<model>` |' "$README_MD"
+  grep -q '^  --model <agent>=<model> ' "$HELP_MD"
+  grep -q '^| `--model <agent>=<model>` |' "${SCRIPTS_DIR}/../../../docs/usage.md"
+  grep -q '^### Model overrides' "$README_MD"
+  grep -q '^Model overrides$' "$HELP_MD"
+}
+
+@test "CLAUDE.md: the file layout lists model-config.sh and the editing guidelines name the repo-file rule" {
+  grep -q 'scripts/model-config.sh  ' "$CLAUDE_MD"
+  grep -q 'never from the `--pr` worktree' "$CLAUDE_MD"
+}

@@ -71,6 +71,11 @@ Flags
                      Agent, Model and Tools columns and drops the Tokens and Est. Cost
                      columns, the totals and the Sonnet tip. Analysis and agent
                      selection are unchanged.
+  --model <agent>=<model>  Run one agent on a different model: opus, sonnet, haiku or
+                     fable. Repeat the flag for more agents. This flag wins over your
+                     config files, over --depth deep and over the TIER=tiny model swap.
+                     It does not change which agents run. A bad agent or model gives a
+                     warning and is ignored. See Model overrides below.
   --min-confidence N Filter findings below confidence N (0–100; default 75; 0 disables). Applied
                      before suppression rules. See SEVERITY.md for the confidence scale.
   --output-file <p>  Write Block A + Block B to a markdown file at path <p> during Phase 5.
@@ -138,11 +143,35 @@ claude-mem Integration (optional)
   to the architecture-reviewer and security-reviewer agents. Use --no-mem to opt out.
   No effect when claude-mem is not installed.
 
+Model overrides
+  Each agent has a default model. You can change it for one agent.
+  Config files (JSON, same shape in both):
+    ~/.claude/comprehensive-review/models.json   all repos (user file)
+    .claude/comprehensive-review/models.json     this repo (repo file)
+    {"version": 1, "agents": {"security-reviewer": "sonnet"}}
+  Order, lowest to highest: built-in table, user file, repo file, --model flag.
+  Allowed models: opus, sonnet, haiku, fable.
+  Allowed agents: pr-summarizer, code-reviewer, architecture-reviewer, security-reviewer,
+    blind-hunter, edge-case-hunter, silent-failure-hunter, pr-test-analyzer,
+    comment-analyzer, type-design-analyzer, adversarial-general, issue-linker.
+  Manage the files with the helper script (or edit the JSON by hand):
+    MC=$(ls -d ~/.claude/plugins/cache/tag1consulting/comprehensive-review/*/skills/comprehensive-review/scripts/model-config.sh | sort -V | tail -1)
+    bash "$MC" set security-reviewer sonnet --user    (--repo is the default)
+    bash "$MC" unset security-reviewer --user
+    bash "$MC" list
+    bash "$MC" validate
+  Phase 5 marks an overridden model with * and prints a footnote.
+  Cost: a model override can raise the cost a lot. Fable is estimated at about 2.5 times
+  the Opus rate. The review prints one line before it starts if any override is active.
+  Security: the repo file comes from your own checkout. In --pr mode it is never read from
+  the PR under review.
+
 Examples
   /comprehensive-review                         Review current branch, everything local
   /comprehensive-review --create-pr             Review and create PR with summary
   /comprehensive-review --quick                 Fast review, skip expensive agents
   /comprehensive-review --no-cost               Review with the cost figures hidden
+  /comprehensive-review --model security-reviewer=sonnet   Run security-reviewer on Sonnet for this review
   /comprehensive-review --post-findings         Stage findings as your draft review (own PR)
   /comprehensive-review --post-findings --publish  Post findings immediately (own PR)
   /comprehensive-review --read-back             Read back your edited draft, flag what you missed
