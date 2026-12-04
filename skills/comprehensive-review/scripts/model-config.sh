@@ -86,7 +86,7 @@ layer_json() {
     fi
     out=$(jq -c --arg a "$agent" --arg m "$model" --arg s "$source" \
       '. + {($a): {model: $m, source: $s}}' <<<"$out")
-  done < <(jq -r '.agents | to_entries[] | [.key, (.value | tostring)] | @tsv' "$file")
+  done < <(jq -r '.agents | to_entries[] | [(.key | if . == "" then "(empty)" else . end), (.value | tostring)] | @tsv' "$file")
 
   echo "$out"
 }
@@ -233,7 +233,7 @@ check_file() {
       echo "${file}: invalid model '${model}' for '${agent}' (allowed: ${ALLOWED_MODELS[*]})" >&2
       problems=$((problems + 1))
     fi
-  done < <(jq -r '.agents | to_entries[] | [.key, (.value | tostring)] | @tsv' "$file")
+  done < <(jq -r '.agents | to_entries[] | [(.key | if . == "" then "(empty)" else . end), (.value | tostring)] | @tsv' "$file")
   [[ "$problems" -eq 0 ]]
 }
 

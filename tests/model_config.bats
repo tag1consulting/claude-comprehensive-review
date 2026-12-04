@@ -100,6 +100,40 @@ write_user() {
   [ "$output" = "{}" ]
 }
 
+@test "resolve: an empty agent name is reported as (empty), not as the model" {
+  write_repo '{"version":1,"agents":{"":"haiku","code-reviewer":"sonnet"}}'
+  run --separate-stderr "$SCRIPT" resolve
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"unknown agent '(empty)'"* ]]
+  [[ "$stderr" != *"unknown agent 'haiku'"* ]]
+  echo "$output" | jq -e 'length == 1 and .["code-reviewer"].model == "sonnet"' >/dev/null
+}
+
+@test "resolve: an object or array model value gives a clean invalid-model warning" {
+  write_repo '{"version":1,"agents":{"code-reviewer":{"a":"b"},"blind-hunter":["opus"],"issue-linker":"haiku"}}'
+  run --separate-stderr "$SCRIPT" resolve
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"invalid model '{\"a\":\"b\"}' for 'code-reviewer'"* ]]
+  [[ "$stderr" == *"invalid model '[\"opus\"]' for 'blind-hunter'"* ]]
+  echo "$output" | jq -e 'length == 1 and .["issue-linker"].model == "haiku"' >/dev/null
+}
+
+@test "resolve: an agent name with a newline or tab does not disturb the other entries" {
+  write_repo '{"version":1,"agents":{"a\nb":"opus","c\td":"opus","code-reviewer":"haiku"}}'
+  run --separate-stderr "$SCRIPT" resolve
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"unknown agent 'a\\nb'"* ]]
+  [[ "$stderr" == *"unknown agent 'c\\td'"* ]]
+  echo "$output" | jq -e 'length == 1 and .["code-reviewer"].model == "haiku"' >/dev/null
+}
+
+@test "validate: an empty agent name is reported as (empty)" {
+  write_repo '{"version":1,"agents":{"":"haiku"}}'
+  run --separate-stderr "$SCRIPT" validate
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"unknown agent '(empty)'"* ]]
+}
+
 @test "resolve: bad flag entries warn and are ignored" {
   run --separate-stderr "$SCRIPT" resolve --model nope=opus --model code-reviewer=gpt --model junk
   [ "$status" -eq 0 ]
