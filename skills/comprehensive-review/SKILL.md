@@ -1,7 +1,7 @@
 ---
 name: comprehensive-review
 description: "Run a comprehensive PR/MR review using specialized agents. Supports GitHub, GitLab, and Bitbucket. Use --post-summary/--post-findings to post results, --create-pr to create a PR, --pr <N> to review an existing PR. --post-findings stages an editable draft review by default (GitHub pending review / GitLab draft notes) — add --publish to post immediately."
-argument-hint: "[--quick] [--pr <N>] [--post-summary] [--post-findings] [--publish] [--read-back] [--create-pr] [--depth deep] [--no-cost]"
+argument-hint: "[--quick] [--pr <N>] [--post-summary] [--post-findings] [--publish] [--read-back] [--create-pr] [--depth deep] [--model <agent>=<model>] [--no-cost]"
 allowed-tools: ["Bash", "Read", "Write", "Grep", "Glob", "Agent", "mcp__plugin_claude-mem_mcp-search__search", "mcp__plugin_claude-mem_mcp-search__get_observations"]
 ---
 
@@ -105,6 +105,7 @@ Note: GitHub inline review posting uses `gh api` (see OP: Post inline review in 
    - If `--no-cost` is present, set NO_COST=true (default NO_COST=false). NO_COST hides the skill's own cost telemetry only: the Phase 5 token counts, USD estimates, orchestrator row, `/cost` note and Sonnet tip. Do not read `model-pricing.json` and do not compute blended-rate estimates. The per-agent tool counts and the `⚠ tools>25` flag stay. NO_COST never changes findings, Block A, or any text derived from the diff. `--no-cost` changes only what is displayed: agent selection, models, and analysis are unaffected. It composes with every other flag. The `--read-back` notice below still prints under `--no-cost`: it states no figure and warns before an expensive run starts.
    - Extract `--depth <normal|deep>` if present; default DEPTH=`normal`. If value is not one of `{normal, deep}`, report "Error: Invalid --depth value '<value>'. Valid values are: normal, deep." and stop.
    - Extract `--min-confidence <N>` if present; default MIN_CONFIDENCE=75. Validate: value must be an integer in [0,100]. If invalid, report "Error: Invalid --min-confidence value '<value>'. Must be an integer 0–100." and stop. A value of 0 disables confidence filtering.
+   - Extract every `--model <agent>=<model>` pair if present. The flag is repeatable. Collect the pairs as MODEL_FLAGS and pass them unchanged to `model-config.sh resolve` in step 4c. Do not validate them here: the script ignores a bad pair with a warning on stderr. If an agent appears in more than one pair, the last pair wins. See "Model assignments" in Phase 1 for what an override changes.
    - **Determine POST_MODE** (governs `--post-findings` only — irrelevant unless `--post-findings` is present, including in `--pr`-mode posting; `--post-summary` used alone always posts a plain comment and ignores POST_MODE, see Phase 4's "Post summary comment" scope note): `POST_MODE=draft` unless `--publish` is present, in which case `POST_MODE=publish`. `--draft` is accepted as an explicit no-op alias of the default, for symmetry with `--publish` and for scripts that want to pin the behavior against a future default change.
    - **Flag conflict checks:**
      - If both `--post-findings` and `--no-findings` are present, report
@@ -328,6 +329,30 @@ Note: GitHub inline review posting uses `gh api` (see OP: Post inline review in 
    SUPP_COUNT=$(echo "$SUPPRESSION_RULES" | jq 'length' 2>/dev/null || echo 0)
    echo "Loaded $SUPP_COUNT suppression rule(s)."
    ```
+
+4c. **Resolve model overrides** — run `model-config.sh resolve` once and store the result as `MODEL_OVERRIDES`. This step never stops a review. Run it from the directory where the skill started, never from inside `$WORKTREE_PATH`: in `--pr` mode the repo file `.claude/comprehensive-review/models.json` must come from the reviewer's own checkout, so a PR under review cannot choose its own models.
+
+   ```bash
+   MC_SCRIPT=""
+   for candidate in \
+     "${CLAUDE_PLUGIN_ROOT:-}/skills/comprehensive-review/scripts/model-config.sh" \
+     "${CLAUDE_DIR:-}/skills/comprehensive-review/scripts/model-config.sh" \
+     "$HOME/.claude/skills/comprehensive-review/scripts/model-config.sh" \
+     "$HOME/.claude/plugins/marketplaces/tag1consulting/plugins/comprehensive-review/skills/comprehensive-review/scripts/model-config.sh"; do
+     [[ -n "$candidate" && -x "$candidate" ]] && { MC_SCRIPT="$candidate"; break; }
+   done
+   MODEL_OVERRIDES="{}"
+   if [[ -n "$MC_SCRIPT" ]]; then
+     # Add one --model '<agent>=<model>' argument for each pair in MODEL_FLAGS.
+     MODEL_OVERRIDES=$(bash "$MC_SCRIPT" resolve --model '<agent>=<model>') || MODEL_OVERRIDES="{}"
+   else
+     echo "WARNING: model-config.sh not found. Model overrides ignored." >&2
+   fi
+   ```
+
+   Do not hide the script's stderr: its warnings about a bad agent, model or file must reach the user. If the script returns anything that is not a JSON object, set `MODEL_OVERRIDES="{}"`.
+
+   If `MODEL_OVERRIDES` is not `{}`, print one line to stderr before any agent starts: `Model overrides: <agent>=<model> (<source>), ...` with one entry for each overridden agent. When the changed-file list from step 3 contains `.claude/comprehensive-review/models.json`, also print: `WARNING: the reviewed change edits .claude/comprehensive-review/models.json. The overrides used in this run come from your own checkout, not from that change.`
 
 5. **Read project context and prior review history concurrently** — run steps 5a and 5b in parallel (single tool-call batch):
 
@@ -661,9 +686,12 @@ Produce slices via `mktemp /tmp/cr-slice-<agent>-XXXXXXXX.txt` and `git diff <ba
 | `--security-only` | security-reviewer + CVE check (if manifest files changed) |
 | `--summary-only` | pr-summarizer only |
 | `--no-cost` | Same agents as the mode it is combined with; Phase 5 prints a tools-only table (Agent, Model, Tools) with no token or USD figures |
+| `--model <agent>=<model>` | Same agents as the mode it is combined with; each named agent runs on the given model (`opus`, `sonnet`, `haiku` or `fable`). Repeatable. Wins over the model table, `--depth deep` and the TIER=tiny model swap |
 | `TIER=tiny` (auto, <50 lines AND ≤3 files) | pr-summarizer (Haiku) + code-reviewer + CVE check if manifest files changed + triggered silent-failure-hunter / pr-test-analyzer; architecture-reviewer and security-reviewer run only when promoted by their respective triggers (infra/cross-dir vs auth/dep paths); blind-hunter, edge-case-hunter, comment-analyzer, type-design-analyzer unconditionally skipped. When `--quick` is also active, stricter rule wins (TIER=tiny further demotes pr-summarizer to Haiku). `--security-only` overrides TIER=tiny — security-reviewer always runs. `--depth deep` promotes any trigger-activated Opus agents to opus+extended-thinking but does NOT un-skip unconditionally-skipped agents. |
 
 **Model assignments** — the table below is the source of truth. Always specify `model:` and `subagent_type:` explicitly when spawning agents via the Agent tool. If this table disagrees with an agent's frontmatter `model:` field, this table wins — the frontmatter is a standalone default for agents running outside this skill.
+
+**User overrides** — when `MODEL_OVERRIDES` (Phase 0 step 4c) has an entry for an agent, use that model in the `model:` field of the Agent call. The override replaces the model from this table, the `--depth deep` promotion and the TIER=tiny model swap. An override changes only the model. It does not change which agents run, so every skip rule and trigger stays as written, and a skipped agent stays skipped. The `EXTENDED_THINKING` directive and the task description do not change. The `model:` values written next to each agent in the launch list below are the defaults. Apply the override before you spawn. Mark each overridden agent in the Phase 5 table (see step 7 there).
 
 **CRITICAL — namespace**: Use the `subagent_type` values from this table **verbatim**, including plugin-namespace prefixes. Owned agents are spawned as `comprehensive-review:<name>` (e.g. `comprehensive-review:pr-summarizer`); toolkit agents as `pr-review-toolkit:<name>`. Both prefixes are mandatory — the plugin install registers all agents under their plugin namespace, and spawning bare (`pr-summarizer`) will fail with `Agent type not found`. If a spawn fails with that error, abort and report the misconfiguration — do NOT retry with a different namespace.
 
@@ -683,7 +711,7 @@ Produce slices via `mktemp /tmp/cr-slice-<agent>-XXXXXXXX.txt` and `git diff <ba
 | issue-linker | `comprehensive-review:issue-linker` | haiku | haiku |
 | dependency-check | `skills/comprehensive-review/scripts/run-cve-check.sh` (script, not agent) | n/a | n/a |
 
-**TIER=tiny model overrides** — when TIER=tiny was computed in Phase 0 step 7, apply these overrides on top of the model table. Overrides only apply at TIER=tiny; at TIER=small/medium the model table governs unchanged.
+**TIER=tiny model overrides** — when TIER=tiny was computed in Phase 0 step 7, apply these overrides on top of the model table. Overrides only apply at TIER=tiny; at TIER=small/medium the model table governs unchanged. A user override (see above) still wins over the model column of this table.
 
 | Agent | TIER=tiny override |
 |-------|-------------------|
@@ -717,6 +745,8 @@ Rules: include directives as `KEY=value` on their own line at the start of the t
 **GOVERNANCE injection:** when `GOVERNANCE_BLOCK` is non-empty (Phase 0 step 9), prepend it to every custom agent's task description under the heading `GOVERNANCE:` before any other directives. **blind-hunter override:** for blind-hunter only, append a single line after the `GOVERNANCE:` block: `BLIND_HUNTER_NOTE: The "Verification before naming" directive in GOVERNANCE.md means verify within the diff or file list you were given — do NOT Grep or Read outside it. The "Refuse incoherent input" directive applies only to incoherence visible within the diff itself (e.g., a hunk that adds a call to a symbol the same diff just deleted, or two hunks in the same diff that contradict each other) — do NOT consult commit messages, branch history, PR descriptions, or any other context to assess coherence. The zero-context constraint takes precedence over repo-wide verification and over any directive that would require external context.`
 
 **Always-run agents** (unless `--security-only` or `--summary-only` limits scope):
+
+The `model:` shown for each agent in this list and in the lists below is its default. If `MODEL_OVERRIDES` has an entry for the agent, use that model instead.
 
 - **pr-summarizer** (subagent_type: `comprehensive-review:pr-summarizer`, model: sonnet) — pass manifest, commit log, project context. Small diffs: also full diff inline.
   If GOVERNANCE_BLOCK is non-empty, prepend it under `GOVERNANCE:` (always — applies even at TIER=tiny).
@@ -972,7 +1002,7 @@ After all Phase 1 agents complete and Phase 1b finishes, run Phase 1c if applica
 - `--depth deep` was passed
 - `CVE_JSON` is non-empty (Phase 1b found vulnerabilities)
 
-When running: launch a single Opus agent (subagent_type: `comprehensive-review:security-reviewer`, model: `opus`) to annotate each CVE finding with a `reachability` tag without dropping or modifying any findings. Pass `CVE_JSON` and the diff of the changed manifest files. Task description:
+When running: launch a single Opus agent (subagent_type: `comprehensive-review:security-reviewer`, model: `opus`, or the security-reviewer override from `MODEL_OVERRIDES` when it has one) to annotate each CVE finding with a `reachability` tag without dropping or modifying any findings. Pass `CVE_JSON` and the diff of the changed manifest files. Task description:
 
 > "You are a dependency security analyst. For each CVE finding in the JSON array below, determine whether the vulnerable package is actually reachable in this diff — i.e., is it used directly in changed code, or is it only a dev dependency, or is it a transitive dependency with no import visible in the diff? Return the same JSON array with one additional field per entry: `reachability` (string, one of: `reachable` | `dev-only` | `transitive-only` | `unknown`). Never drop findings. Never change any existing field. Only add the `reachability` field."
 
@@ -1634,6 +1664,7 @@ Note in terminal: "Review written to <path>"
    - Show the "Tip: Run on Sonnet..." line whenever the table is shown and the orchestrator model is Opus (never when NO_COST=true).
    - Omit skipped agents from the table.
    - Flag `⚠ tools>25` on any agent whose Tools count exceeds 25.
+   - **Overridden models:** for each agent that ran with a model from `MODEL_OVERRIDES`, write the model name with a trailing `*` (for example `Haiku*`). Below the table, print one footnote line: `* model set by override: <agent>=<model> (<source>), ...` with `user file`, `repo file` or `--model flag` as the source. Do this in the NO_COST table too. Cost uses the blended rate of the model that ran. When no agent was overridden, print no footnote.
 8. Critical/High findings → "⚠ Address Critical/High findings before requesting review."
 9. Agent failures → "⚠ Review incomplete — <N> agent(s) failed."
    If CVE_CHECK_FAILED=true → "⚠ CVE check did not run (script not found or execution failed) — dependency vulnerabilities not scanned." Show this even when CVE_JSON is [] so the user knows the empty result means 'check skipped', not 'no vulnerabilities'.
