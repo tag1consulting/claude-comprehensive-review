@@ -1,0 +1,41 @@
+name: Tests
+
+# Run the bats test suite on every pull request and on every push to main.
+# The tests run offline: they need bats (1.5.0 or later) and jq, no secrets
+# and no network. This uses pull_request (not pull_request_target), so a PR
+# from a fork runs with a read-only token. See issue #160.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bats:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install bats
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bats
+
+      - name: Show tool versions
+        run: |
+          bats --version
+          jq --version
+
+      - name: Run tests
+        run: bats tests/*.bats
