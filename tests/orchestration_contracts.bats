@@ -780,6 +780,7 @@ phase4_flags() {
   step=$(awk '/^4c\. \*\*Resolve model overrides\*\*/{f=1} /^5\. \*\*Read project context/{f=0} f' "$SKILL_MD")
   [[ "$step" == *"Model overrides: <agent>=<model> (<source>)"* ]]
   [[ "$step" == *"the reviewed change edits .claude/comprehensive-review/models.json"* ]]
+  [[ "$step" == *"(used only by agents that run in this mode)"* ]]
 }
 
 @test "SKILL.md: an override beats the table, --depth deep and TIER=tiny, and changes no skip rule" {
@@ -824,6 +825,7 @@ run_step_4c() {
   [[ "$output" == *"/comprehensive-review/1.16.0/skills/comprehensive-review/scripts/model-config.sh"* ]]
   [[ "$output" == *'"source":"v1.16.0"'* ]]
   [[ "$stderr" != *"not found"* ]]
+  [[ "$stderr" == *"taken from the plugin cache"*"/1.16.0/"* ]]
 }
 
 @test "SKILL.md step 4c: with no copy of model-config.sh anywhere it warns and keeps MODEL_OVERRIDES empty" {

@@ -500,6 +500,52 @@ write_user() {
   [ "$status" -eq 0 ]
 }
 
+@test "the two groups together hold every allowed agent exactly once" {
+  want=$(sed -n '/^ALLOWED_AGENTS=(/,/^)/p' "$SCRIPT" | grep -v -E 'ALLOWED_AGENTS|^\)' | tr -s ' ' '\n' | grep -v '^$' | sort)
+  review=$(sed -n '/^GROUP_REVIEW=(/,/^)/p' "$SCRIPT" | grep -v -E 'GROUP_REVIEW|^\)')
+  support=$(grep -E '^GROUP_SUPPORT=\(' "$SCRIPT" | sed -E 's/.*\((.*)\).*/\1/')
+  got=$(printf '%s\n%s\n' "$review" "$support" | tr -s ' ' '\n' | grep -v '^$' | sort)
+  [ -n "$want" ]
+  [ -n "$review" ]
+  [ -n "$support" ]
+  [ "$want" = "$got" ]
+}
+
+@test "set and unset: a file with an unsupported version is refused and left unchanged" {
+  write_repo '{"version":2,"agents":{"code-reviewer":"opus"}}'
+  before=$(cat "$REPO_FILE")
+  run --separate-stderr "$SCRIPT" set blind-hunter haiku
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"unsupported version"* ]]
+  [ "$(cat "$REPO_FILE")" = "$before" ]
+  run --separate-stderr "$SCRIPT" unset code-reviewer
+  [ "$status" -eq 1 ]
+  [ "$(cat "$REPO_FILE")" = "$before" ]
+}
+
+@test "set: a target with no model names the missing model" {
+  run --separate-stderr "$SCRIPT" set --default
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"set needs a <model> after the target"* ]]
+  run --separate-stderr "$SCRIPT" set --group
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"set needs a target"* ]]
+  run --separate-stderr "$SCRIPT" set --group review
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"set needs a <model> after the target"* ]]
+  run --separate-stderr "$SCRIPT" set blind-hunter
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"set needs a <model> after the target"* ]]
+  [ ! -e "$REPO_FILE" ]
+}
+
+@test "set --default <model> --user: the scope follows the target" {
+  run --separate-stderr "$SCRIPT" set --default opus --user
+  [ "$status" -eq 0 ]
+  jq -e '.default == "opus"' "$USER_FILE" >/dev/null
+  [ ! -e "$REPO_FILE" ]
+}
+
 @test "usage: an unknown subcommand exits 2" {
   run --separate-stderr "$SCRIPT" bogus
   [ "$status" -eq 2 ]

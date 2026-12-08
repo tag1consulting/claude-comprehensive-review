@@ -344,7 +344,10 @@ Note: GitHub inline review posting uses `gh api` (see OP: Post inline review in 
    # Fallback for installs where $CLAUDE_PLUGIN_ROOT is unset (any version slug under tag1consulting). The highest version wins.
    if [[ -z "$MC_SCRIPT" ]]; then
      _cr_fallback=$(ls -d "$HOME/.claude/plugins/cache/tag1consulting/comprehensive-review/"*/skills/comprehensive-review/scripts/model-config.sh 2>/dev/null | sort -V -r | head -1 || true)
-     [[ -n "$_cr_fallback" && -x "$_cr_fallback" ]] && MC_SCRIPT="$_cr_fallback"
+     if [[ -n "$_cr_fallback" && -x "$_cr_fallback" ]]; then
+       MC_SCRIPT="$_cr_fallback"
+       echo "NOTE: model-config.sh taken from the plugin cache: $_cr_fallback" >&2
+     fi
    fi
    MODEL_OVERRIDES="{}"
    if [[ -n "$MC_SCRIPT" ]]; then
@@ -357,7 +360,7 @@ Note: GitHub inline review posting uses `gh api` (see OP: Post inline review in 
 
    Do not hide the script's stderr: its warnings about a bad agent, model or file must reach the user. If the script returns anything that is not a JSON object, set `MODEL_OVERRIDES="{}"`.
 
-   If `MODEL_OVERRIDES` is not `{}`, print one line to stderr before any agent starts: `Model overrides: <agent>=<model> (<source>), ...` with one entry for each overridden agent. When the changed-file list from step 3 contains `.claude/comprehensive-review/models.json`, also print: `WARNING: the reviewed change edits .claude/comprehensive-review/models.json. The overrides used in this run come from your own checkout, not from that change.`
+   If `MODEL_OVERRIDES` is not `{}`, print one line to stderr before any agent starts: `Model overrides: <agent>=<model> (<source>), ...` with one entry for each overridden agent, then the words `(used only by agents that run in this mode)`. The list can name agents that this mode skips, for example under `--quick` or TIER=tiny, and Phase 5 marks only the agents that ran. When the changed-file list from step 3 contains `.claude/comprehensive-review/models.json`, also print: `WARNING: the reviewed change edits .claude/comprehensive-review/models.json. The overrides used in this run come from your own checkout, not from that change.`
 
 5. **Read project context and prior review history concurrently** — run steps 5a and 5b in parallel (single tool-call batch):
 

@@ -39,7 +39,7 @@
 set -euo pipefail
 
 # Keep these two lists in step with the model table in SKILL.md and with the
-# "model" enum of the Agent tool. tests/orchestration_contracts.bats checks the
+# "model" enum of the Agent tool. tests/model_config.bats checks the
 # agent list against SKILL.md.
 ALLOWED_MODELS=(opus sonnet haiku fable)
 ALLOWED_AGENTS=(
@@ -49,7 +49,7 @@ ALLOWED_AGENTS=(
 )
 
 # Groups for the "groups" key. Keep these in step with ALLOWED_AGENTS and with
-# the roster in SKILL.md. tests/orchestration_contracts.bats checks that
+# the roster in SKILL.md. tests/model_config.bats checks that
 # the two groups together hold every agent exactly once.
 ALLOWED_GROUPS=(review support)
 GROUP_REVIEW=(
@@ -172,7 +172,7 @@ layer_json() {
 }
 
 cmd_resolve() {
-  local merged flags="{}" spec agent model
+  local merged flags="{}" spec agent model user_layer repo_layer
 
   if ! command -v jq >/dev/null 2>&1; then
     warn "jq not installed. Model overrides ignored."
@@ -211,13 +211,18 @@ cmd_resolve() {
 
   # For each agent the most specific entry wins. On a tie in rank the later
   # object wins, so the order of the sources is user, repo, flag.
-  merged=$(jq -cs '
+  # Each layer goes into a variable first. A failure inside a process
+  # substitution would not reach this shell and would drop the layer silently.
+  user_layer=$(layer_json "$USER_FILE" user) \
+    || { warn "${USER_FILE}: could not be read. Ignoring this file."; user_layer="{}"; }
+  repo_layer=$(layer_json "$REPO_FILE" repo) \
+    || { warn "${REPO_FILE}: could not be read. Ignoring this file."; repo_layer="{}"; }
+  merged=$(printf '%s\n%s\n%s\n' "$user_layer" "$repo_layer" "$flags" | jq -cs '
     reduce .[] as $layer ({};
       reduce ($layer | to_entries[]) as $e (.;
         if (has($e.key) | not) or $e.value.rank >= .[$e.key].rank
         then .[$e.key] = $e.value else . end))
-    | map_values({model, source})' \
-    <(layer_json "$USER_FILE" user) <(layer_json "$REPO_FILE" repo) <(echo "$flags"))
+    | map_values({model, source})')
   echo "$merged"
 }
 
@@ -279,8 +284,8 @@ read_for_edit() {
     echo '{"version":1,"agents":{}}'
     return 0
   fi
-  jq -e "$VALID_SHAPE" "$file" >/dev/null 2>&1 \
-    || die "${file} is not valid. Fix it or run '$0 validate ${file}'. Nothing was changed."
+  jq -e "($VALID_SHAPE) and ((.version // 1) == 1)" "$file" >/dev/null 2>&1 \
+    || die "${file} is not valid or has an unsupported version (expected 1). Fix it or run '$0 validate ${file}'. Nothing was changed."
   jq -c '.version = 1' "$file"
 }
 
@@ -296,9 +301,10 @@ target_path() {
 cmd_set() {
   local model scope file content path
   parse_target "$@" || { usage; die "set needs a target (an agent, --group <name> or --default) and a <model>."; }
-  shift "$TARGET_SHIFT" 2>/dev/null || true
-  model="${1:-}" scope="${2:-}"
-  [[ -n "$model" ]] || { usage; die "set needs a target (an agent, --group <name> or --default) and a <model>."; }
+  # parse_target returned 0, so the target and its name (if any) are present.
+  [[ $# -gt "$TARGET_SHIFT" ]] || die "set needs a <model> after the target. Allowed: ${ALLOWED_MODELS[*]}"
+  shift "$TARGET_SHIFT"
+  model="$1" scope="${2:-}"
   command -v jq >/dev/null 2>&1 || die "jq is required."
   in_list "$model" "${ALLOWED_MODELS[@]}" || die "invalid model '${model}'. Allowed: ${ALLOWED_MODELS[*]}"
   file=$(target_file "$scope")
@@ -312,7 +318,8 @@ cmd_set() {
 cmd_unset() {
   local scope file content path
   parse_target "$@" || { usage; die "unset needs a target (an agent, --group <name> or --default)."; }
-  shift "$TARGET_SHIFT" 2>/dev/null || true
+  [[ $# -ge "$TARGET_SHIFT" ]] || die "unset needs a target (an agent, --group <name> or --default)."
+  shift "$TARGET_SHIFT"
   scope="${1:-}"
   command -v jq >/dev/null 2>&1 || die "jq is required."
   file=$(target_file "$scope")
