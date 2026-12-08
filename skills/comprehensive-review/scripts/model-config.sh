@@ -139,7 +139,7 @@ entry_label() {
 # (default 0, group 1, agent 2). The entries are applied in the order default,
 # group, agent. Bad entries and bad files give a warning and are skipped.
 layer_json() {
-  local file="$1" source="$2" out="{}" kind key model targets
+  local file="$1" source="$2" out="{}" kind key model targets merged_out
 
   [[ -f "$file" ]] || { echo "{}"; return 0; }
 
@@ -163,9 +163,13 @@ layer_json() {
       warn "${file}: invalid model '${model}' for $(entry_label "$kind" "$key") (allowed: ${ALLOWED_MODELS[*]}). Ignoring this entry."
       continue
     fi
-    out=$(jq -c --arg t "$targets" --arg m "$model" --arg s "$source" \
+    if ! merged_out=$(jq -c --arg t "$targets" --arg m "$model" --arg s "$source" \
       --argjson r "$(entry_rank "$kind")" \
-      '. + ([$t | split("\n")[] | select(length > 0) | {(.): {model: $m, source: $s, rank: $r}}] | add)' <<<"$out")
+      '. + ([$t | split("\n")[] | select(length > 0) | {(.): {model: $m, source: $s, rank: $r}}] | add)' <<<"$out"); then
+      warn "${file}: could not merge the entry for $(entry_label "$kind" "$key"). Ignoring this entry."
+      continue
+    fi
+    out="$merged_out"
   done < <(file_entries "$file")
 
   echo "$out"
@@ -183,7 +187,11 @@ cmd_resolve() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --model)
-        [[ $# -ge 2 ]] || { warn "--model needs a value of the form <agent>=<model>. Ignoring."; shift; continue; }
+        if [[ $# -lt 2 || "$2" == --* ]]; then
+          warn "--model needs a value of the form <agent>=<model>. Ignoring."
+          shift
+          continue
+        fi
         spec="$2"
         shift 2
         if [[ "$spec" != *=* ]]; then
@@ -265,13 +273,19 @@ parse_target() {
 # Write JSON to a file through a temp file in the same directory, so a failed
 # write never leaves a half-written config.
 write_atomic() {
-  local file="$1" content="$2" tmp
+  local file="$1" content="$2" tmp mode
   mkdir -p "$(dirname "$file")"
   tmp=$(mktemp "$(dirname "$file")/.models.XXXXXX")
   if ! printf '%s\n' "$content" >"$tmp"; then
     rm -f "$tmp"
     die "could not write ${file}."
   fi
+  # mktemp makes a file with mode 0600. Give the new file the mode of the file
+  # it replaces, or the mode that the umask allows for a new file. The stat
+  # option differs between GNU (-c %a) and BSD or macOS (-f %Lp).
+  mode=$(stat -c %a "$file" 2>/dev/null || stat -f %Lp "$file" 2>/dev/null || true)
+  [[ -n "$mode" ]] || mode=$(printf '%o' $((0666 & ~$(umask))))
+  chmod "$mode" "$tmp" 2>/dev/null || warn "could not set the mode of ${file}."
   mv "$tmp" "$file"
 }
 

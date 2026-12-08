@@ -802,10 +802,12 @@ phase4_flags() {
 
 # Run the bash block of step 4c as written in SKILL.md, in a temporary HOME.
 run_step_4c() {
-  local home="$1"
+  local home="$1" flags="${2:-}"
   local block
   block=$(awk '/^   MC_SCRIPT=""/ {on=1} on && /^   ```/ {exit} on {print}' "$SKILL_MD")
   [ -n "$block" ]
+  # The orchestrator sets MODEL_FLAGS on its own line of the block.
+  block=${block//'MODEL_FLAGS=""'/"MODEL_FLAGS=\"${flags}\""}
   printf '%s\n' "$block" >"${home}/step-4c.sh"
   printf 'echo "SCRIPT=${MC_SCRIPT}"\necho "OVERRIDES=${MODEL_OVERRIDES}"\n' >>"${home}/step-4c.sh"
   env -u CLAUDE_PLUGIN_ROOT -u CLAUDE_DIR HOME="$home" bash "${home}/step-4c.sh"
@@ -826,6 +828,34 @@ run_step_4c() {
   [[ "$output" == *'"source":"v1.16.0"'* ]]
   [[ "$stderr" != *"not found"* ]]
   [[ "$stderr" == *"taken from the plugin cache"*"/1.16.0/"* ]]
+}
+
+# A fake model-config.sh that prints the arguments it gets, one in brackets each.
+fake_mc_args() {
+  local home="$1" d
+  d="${home}/.claude/plugins/cache/tag1consulting/comprehensive-review/1.0.0/skills/comprehensive-review/scripts"
+  mkdir -p "$d"
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do printf "[%%s]" "$a"; done; echo\n' >"$d/model-config.sh"
+  chmod +x "$d/model-config.sh"
+}
+
+@test "SKILL.md step 4c: with no --model flags the block passes only resolve, never a placeholder" {
+  home=$(mktemp -d)
+  fake_mc_args "$home"
+  run --separate-stderr run_step_4c "$home" ""
+  rm -rf "$home"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"OVERRIDES=[resolve]"* ]]
+  [[ "$output" != *"<agent>"* ]]
+}
+
+@test "SKILL.md step 4c: each line of MODEL_FLAGS becomes one --model argument" {
+  home=$(mktemp -d)
+  fake_mc_args "$home"
+  run --separate-stderr run_step_4c "$home" $'code-reviewer=haiku\nblind-hunter=sonnet'
+  rm -rf "$home"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"OVERRIDES=[resolve][--model][code-reviewer=haiku][--model][blind-hunter=sonnet]"* ]]
 }
 
 @test "SKILL.md step 4c: with no copy of model-config.sh anywhere it warns and keeps MODEL_OVERRIDES empty" {

@@ -349,10 +349,15 @@ Note: GitHub inline review posting uses `gh api` (see OP: Post inline review in 
        echo "NOTE: model-config.sh taken from the plugin cache: $_cr_fallback" >&2
      fi
    fi
+   # Set MODEL_FLAGS to the --model pairs from step 1, one <agent>=<model> pair on each line. Leave it empty when there are none.
+   MODEL_FLAGS=""
    MODEL_OVERRIDES="{}"
    if [[ -n "$MC_SCRIPT" ]]; then
-     # Replace the arguments after resolve with one --model '<agent>=<model>' for each pair in MODEL_FLAGS. Use none when MODEL_FLAGS is empty.
-     MODEL_OVERRIDES=$(bash "$MC_SCRIPT" resolve --model '<agent>=<model>') || MODEL_OVERRIDES="{}"
+     MODEL_ARGS=()
+     while IFS= read -r _pair; do
+       if [[ -n "$_pair" ]]; then MODEL_ARGS+=(--model "$_pair"); fi
+     done <<<"$MODEL_FLAGS"
+     MODEL_OVERRIDES=$(bash "$MC_SCRIPT" resolve ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"}) || MODEL_OVERRIDES="{}"
    else
      echo "WARNING: model-config.sh not found. Model overrides ignored." >&2
    fi

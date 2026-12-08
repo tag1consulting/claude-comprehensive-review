@@ -546,6 +546,45 @@ write_user() {
   [ ! -e "$REPO_FILE" ]
 }
 
+@test "resolve: a --model whose value is another flag warns once and the next pair still applies" {
+  run --separate-stderr "$SCRIPT" resolve --model --model code-reviewer=haiku
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"--model needs a value"* ]]
+  [[ "$stderr" != *"Unknown argument"* ]]
+  echo "$output" | jq -e '.["code-reviewer"] == {model: "haiku", source: "flag"}' >/dev/null
+}
+
+@test "set: a file that is replaced keeps its mode" {
+  write_repo '{"version":1,"agents":{}}'
+  chmod 640 "$REPO_FILE"
+  run --separate-stderr "$SCRIPT" set code-reviewer haiku
+  [ "$status" -eq 0 ]
+  [ "$(stat -c %a "$REPO_FILE" 2>/dev/null || stat -f %Lp "$REPO_FILE")" = "640" ]
+  run --separate-stderr "$SCRIPT" unset code-reviewer
+  [ "$status" -eq 0 ]
+  [ "$(stat -c %a "$REPO_FILE" 2>/dev/null || stat -f %Lp "$REPO_FILE")" = "640" ]
+}
+
+@test "set: a new file gets the mode that the umask allows" {
+  umask 022
+  run --separate-stderr "$SCRIPT" set code-reviewer haiku
+  [ "$status" -eq 0 ]
+  [ "$(stat -c %a "$REPO_FILE" 2>/dev/null || stat -f %Lp "$REPO_FILE")" = "644" ]
+}
+
+@test "resolve: a failed jq merge names the entry and does not drop the other entries" {
+  write_repo '{"version":1,"agents":{"code-reviewer":"haiku"}}'
+  real_jq=$(command -v jq)
+  mkdir -p "$WORK/shim"
+  # The shim fails only for the merge call of layer_json (it passes --argjson).
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ "$a" == "--argjson" ]] && { echo boom >&2; exit 5; }; done\nexec %s "$@"\n' "$real_jq" >"$WORK/shim/jq"
+  chmod +x "$WORK/shim/jq"
+  PATH="$WORK/shim:$PATH" run --separate-stderr "$SCRIPT" resolve --model blind-hunter=sonnet
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"could not merge the entry for 'code-reviewer'"* ]]
+  echo "$output" | jq -e '.["blind-hunter"] == {model: "sonnet", source: "flag"} and (has("code-reviewer") | not)' >/dev/null
+}
+
 @test "usage: an unknown subcommand exits 2" {
   run --separate-stderr "$SCRIPT" bogus
   [ "$status" -eq 2 ]
