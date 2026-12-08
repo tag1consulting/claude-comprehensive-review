@@ -358,8 +358,8 @@ To set many agents at once, use `default` and `groups`. All three keys (`default
 
 - `default` is the model for every agent.
 - `review` is the 10 review agents (`code-reviewer`, `architecture-reviewer`, `security-reviewer`, `blind-hunter`, `edge-case-hunter`, `silent-failure-hunter`, `pr-test-analyzer`, `comment-analyzer`, `type-design-analyzer` and `adversarial-general`). `support` is `pr-summarizer` and `issue-linker`.
-- Inside one file, an `agents` entry beats a group, and a group beats `default`. In the example, `security-reviewer` runs on `opus`, the other review agents run on `fable`, and the two support agents run on `opus`.
-- The files are layered after that. Each file is first expanded to one model for each agent. Then the repo file replaces the user file for every agent that the repo file covers. A `default` in the repo file covers all agents, so it replaces every entry of the user file. Put a `default` in the repo file only when you want that.
+- For one agent, the most specific entry wins, in any file: an `agents` entry beats a group, and a group beats `default`. In the example, `security-reviewer` runs on `opus`, the other review agents run on `fable`, and the two support agents run on `opus`.
+- When two entries are equally specific, the later source wins: the repo file beats the user file, and the `--model` flag beats both. So a `default` in the repo file never replaces an `agents` entry or a group in your user file. It only fills the agents that no more specific entry covers.
 - The `--model` flag takes one agent at a time. It does not take groups.
 
 Allowed models are `opus`, `sonnet`, `haiku` and `fable`. Allowed agents are the 12 agents in the roster. A bad agent, group, model or file gives a warning and the review continues without that entry.

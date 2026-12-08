@@ -22,12 +22,12 @@
 #   All of "default", "groups" and "agents" are optional.
 #   Groups: review = the 10 review agents, support = pr-summarizer and issue-linker.
 #
-# Precedence, lowest to highest: built-in table in SKILL.md < user file <
-# repo file < --model flags. Inside one file, default < group < agent. Each file
-# is expanded to one value for each agent first, then the files are layered, so
-# a repo "default" beats a user entry for one agent. This script holds only the
-# overrides. The built-in defaults stay in SKILL.md, which is the single source
-# of truth for them.
+# Precedence: the built-in table in SKILL.md is the lowest. For one agent, a
+# more specific entry beats a less specific one, in any file: agent > group >
+# default. So a repo "default" never replaces an entry for one agent in the user
+# file. When two entries are equally specific, the later source wins: user file
+# < repo file < --model flag. This script holds only the overrides. The built-in
+# defaults stay in SKILL.md, which is the single source of truth for them.
 #
 # Output:
 #   resolve prints one JSON object on stdout. It has one key for each overridden
@@ -120,14 +120,24 @@ entry_agents() {
   esac
 }
 
+# The specificity of an entry: default 0, group 1, agent 2.
+entry_rank() {
+  case "$1" in
+    default) echo 0 ;;
+    group) echo 1 ;;
+    *) echo 2 ;;
+  esac
+}
+
 # The words that name an entry in a message.
 entry_label() {
   if [[ "$1" == "group" ]]; then echo "group '$2'"; else echo "'$2'"; fi
 }
 
 # Print the overrides of one config file as a JSON object, one key for each
-# agent. The entries are applied in the order default, group, agent. Bad
-# entries and bad files give a warning and are skipped.
+# agent: {"model", "source", "rank"}. The rank is the specificity of the entry
+# (default 0, group 1, agent 2). The entries are applied in the order default,
+# group, agent. Bad entries and bad files give a warning and are skipped.
 layer_json() {
   local file="$1" source="$2" out="{}" kind key model targets
 
@@ -154,7 +164,8 @@ layer_json() {
       continue
     fi
     out=$(jq -c --arg t "$targets" --arg m "$model" --arg s "$source" \
-      '. + ([$t | split("\n")[] | select(length > 0) | {(.): {model: $m, source: $s}}] | add)' <<<"$out")
+      --argjson r "$(entry_rank "$kind")" \
+      '. + ([$t | split("\n")[] | select(length > 0) | {(.): {model: $m, source: $s, rank: $r}}] | add)' <<<"$out")
   done < <(file_entries "$file")
 
   echo "$out"
@@ -189,7 +200,7 @@ cmd_resolve() {
           warn "--model: invalid model '${model}' for '${agent}' (allowed: ${ALLOWED_MODELS[*]}). Ignoring this entry."
           continue
         fi
-        flags=$(jq -c --arg a "$agent" --arg m "$model" '. + {($a): {model: $m, source: "flag"}}' <<<"$flags")
+        flags=$(jq -c --arg a "$agent" --arg m "$model" '. + {($a): {model: $m, source: "flag", rank: 2}}' <<<"$flags")
         ;;
       *)
         warn "Unknown argument '$1' to resolve. Ignoring."
@@ -198,8 +209,15 @@ cmd_resolve() {
     esac
   done
 
-  # Later objects win on a key clash, so the order is user, repo, flag.
-  merged=$(jq -cs 'add' <(layer_json "$USER_FILE" user) <(layer_json "$REPO_FILE" repo) <(echo "$flags"))
+  # For each agent the most specific entry wins. On a tie in rank the later
+  # object wins, so the order of the sources is user, repo, flag.
+  merged=$(jq -cs '
+    reduce .[] as $layer ({};
+      reduce ($layer | to_entries[]) as $e (.;
+        if (has($e.key) | not) or $e.value.rank >= .[$e.key].rank
+        then .[$e.key] = $e.value else . end))
+    | map_values({model, source})' \
+    <(layer_json "$USER_FILE" user) <(layer_json "$REPO_FILE" repo) <(echo "$flags"))
   echo "$merged"
 }
 

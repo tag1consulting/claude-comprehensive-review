@@ -375,12 +375,51 @@ write_user() {
   echo "$output" | jq -e '.["issue-linker"].model == "haiku"' >/dev/null
 }
 
-@test "resolve: a repo default replaces a user entry for one agent (files are layered after the expansion)" {
+@test "resolve: a repo default does not replace a user entry for one agent" {
   write_user '{"version":1,"agents":{"security-reviewer":"opus"}}'
   write_repo '{"version":1,"default":"haiku"}'
   run --separate-stderr "$SCRIPT" resolve
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.["security-reviewer"] == {model: "haiku", source: "repo"}' >/dev/null
+  echo "$output" | jq -e '.["security-reviewer"] == {model: "opus", source: "user"}' >/dev/null
+  echo "$output" | jq -e '.["blind-hunter"] == {model: "haiku", source: "repo"}' >/dev/null
+  echo "$output" | jq -e 'length == 12' >/dev/null
+}
+
+@test "resolve: a repo default does not replace a user group, and fills the agents the group does not cover" {
+  write_user '{"version":1,"groups":{"review":"fable"}}'
+  write_repo '{"version":1,"default":"sonnet"}'
+  run --separate-stderr "$SCRIPT" resolve
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.["code-reviewer"] == {model: "fable", source: "user"}' >/dev/null
+  echo "$output" | jq -e '.["pr-summarizer"] == {model: "sonnet", source: "repo"}' >/dev/null
+}
+
+@test "resolve: a repo group does not replace a user entry for one agent" {
+  write_user '{"version":1,"agents":{"security-reviewer":"opus"}}'
+  write_repo '{"version":1,"groups":{"review":"haiku"}}'
+  run --separate-stderr "$SCRIPT" resolve
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.["security-reviewer"] == {model: "opus", source: "user"}' >/dev/null
+  echo "$output" | jq -e '.["blind-hunter"] == {model: "haiku", source: "repo"}' >/dev/null
+}
+
+@test "resolve: a repo group beats a user default, and a repo entry for one agent beats a user group" {
+  write_user '{"version":1,"default":"sonnet","groups":{"review":"fable"}}'
+  write_repo '{"version":1,"groups":{"support":"haiku"},"agents":{"code-reviewer":"opus"}}'
+  run --separate-stderr "$SCRIPT" resolve
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.["issue-linker"] == {model: "haiku", source: "repo"}' >/dev/null
+  echo "$output" | jq -e '.["code-reviewer"] == {model: "opus", source: "repo"}' >/dev/null
+  echo "$output" | jq -e '.["blind-hunter"] == {model: "fable", source: "user"}' >/dev/null
+}
+
+@test "resolve: equally specific entries go to the later source (repo group beats user group)" {
+  write_user '{"version":1,"default":"haiku","groups":{"review":"fable"}}'
+  write_repo '{"version":1,"default":"sonnet","groups":{"review":"opus"}}'
+  run --separate-stderr "$SCRIPT" resolve
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.["blind-hunter"] == {model: "opus", source: "repo"}' >/dev/null
+  echo "$output" | jq -e '.["issue-linker"] == {model: "sonnet", source: "repo"}' >/dev/null
 }
 
 @test "resolve: the --model flag beats a repo default and a repo group" {

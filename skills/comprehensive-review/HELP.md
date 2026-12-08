@@ -152,9 +152,9 @@ Model overrides
   Many agents at once (all keys optional): "default" is every agent, and "groups" takes
     review (the 10 review agents) and support (pr-summarizer, issue-linker):
     {"version": 1, "default": "sonnet", "groups": {"review": "fable"}, "agents": {...}}
-  In one file: agents beat groups, and groups beat default.
-  Order, lowest to highest: built-in table, user file, repo file, --model flag.
-  The repo file replaces the user file for every agent it covers. A repo "default" covers all.
+  For one agent the most specific entry wins, in any file: agent, then group, then default.
+  A repo "default" never replaces an agent or group entry in your user file.
+  Equal specificity: the later source wins (user file, repo file, --model flag).
   Allowed models: opus, sonnet, haiku, fable.
   Allowed agents: pr-summarizer, code-reviewer, architecture-reviewer, security-reviewer,
     blind-hunter, edge-case-hunter, silent-failure-hunter, pr-test-analyzer,
