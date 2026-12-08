@@ -345,7 +345,24 @@ Each agent has a default model (see the table below). You can change the model f
 {"version": 1, "agents": {"security-reviewer": "sonnet", "blind-hunter": "haiku"}}
 ```
 
-Allowed models are `opus`, `sonnet`, `haiku` and `fable`. Allowed agents are the 12 agents in the roster. A bad agent, model or file gives a warning and the review continues without that entry.
+To set many agents at once, use `default` and `groups`. All three keys (`default`, `groups`, `agents`) are optional:
+
+```json
+{
+  "version": 1,
+  "default": "sonnet",
+  "groups": {"review": "fable", "support": "opus"},
+  "agents": {"security-reviewer": "opus"}
+}
+```
+
+- `default` is the model for every agent.
+- `review` is the 10 review agents (`code-reviewer`, `architecture-reviewer`, `security-reviewer`, `blind-hunter`, `edge-case-hunter`, `silent-failure-hunter`, `pr-test-analyzer`, `comment-analyzer`, `type-design-analyzer` and `adversarial-general`). `support` is `pr-summarizer` and `issue-linker`.
+- Inside one file, an `agents` entry beats a group, and a group beats `default`. In the example, `security-reviewer` runs on `opus`, the other review agents run on `fable`, and the two support agents run on `opus`.
+- The files are layered after that. Each file is first expanded to one model for each agent. Then the repo file replaces the user file for every agent that the repo file covers. A `default` in the repo file covers all agents, so it replaces every entry of the user file. Put a `default` in the repo file only when you want that.
+- The `--model` flag takes one agent at a time. It does not take groups.
+
+Allowed models are `opus`, `sonnet`, `haiku` and `fable`. Allowed agents are the 12 agents in the roster. A bad agent, group, model or file gives a warning and the review continues without that entry.
 
 An override changes only the model. It does not change which agents run. It wins over `--depth deep` and over the TIER=tiny model swap. Phase 5 marks an overridden model with `*` and prints a footnote.
 
@@ -354,12 +371,16 @@ Manage the files with the helper script, or edit the JSON by hand:
 ```bash
 MC=$(ls -d ~/.claude/plugins/cache/tag1consulting/comprehensive-review/*/skills/comprehensive-review/scripts/model-config.sh | sort -V | tail -1)
 bash "$MC" set security-reviewer sonnet --user   # --repo is the default
-bash "$MC" unset security-reviewer --user
+bash "$MC" set --group review fable --user      # a group: review or support
+bash "$MC" set --default sonnet                 # every agent
+bash "$MC" unset security-reviewer --user       # unset takes the same targets
 bash "$MC" list        # effective overrides and where each one comes from
 bash "$MC" validate    # exit 1 on a bad file
 ```
 
-**Cost:** a model override can raise the cost of a review. The cost table estimates Fable at about 2.5 times the Opus rate. The estimate is an upper figure and is not measured. The review prints `Model overrides: ...` before it starts if any override is active.
+The repo file is always at the repo root, so the commands give the same result from any subdirectory. Outside a git repo, the current directory is used.
+
+**Cost:** a model override can raise the cost of a review. The cost table estimates Fable at 12 USD per million tokens, 1.5 times the Opus rate. The true figure lies between 8 and 16, and nobody measured it. The review prints `Model overrides: ...` before it starts if any override is active.
 
 **Security:** the repo file is read from your own checkout. In `--pr` mode it is never read from the PR under review, so a PR cannot choose its own models. The review prints a warning if the change under review edits the file.
 

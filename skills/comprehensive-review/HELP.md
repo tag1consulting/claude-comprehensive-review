@@ -149,7 +149,12 @@ Model overrides
     ~/.claude/comprehensive-review/models.json   all repos (user file)
     .claude/comprehensive-review/models.json     this repo (repo file)
     {"version": 1, "agents": {"security-reviewer": "sonnet"}}
+  Many agents at once (all keys optional): "default" is every agent, and "groups" takes
+    review (the 10 review agents) and support (pr-summarizer, issue-linker):
+    {"version": 1, "default": "sonnet", "groups": {"review": "fable"}, "agents": {...}}
+  In one file: agents beat groups, and groups beat default.
   Order, lowest to highest: built-in table, user file, repo file, --model flag.
+  The repo file replaces the user file for every agent it covers. A repo "default" covers all.
   Allowed models: opus, sonnet, haiku, fable.
   Allowed agents: pr-summarizer, code-reviewer, architecture-reviewer, security-reviewer,
     blind-hunter, edge-case-hunter, silent-failure-hunter, pr-test-analyzer,
@@ -157,12 +162,13 @@ Model overrides
   Manage the files with the helper script (or edit the JSON by hand):
     MC=$(ls -d ~/.claude/plugins/cache/tag1consulting/comprehensive-review/*/skills/comprehensive-review/scripts/model-config.sh | sort -V | tail -1)
     bash "$MC" set security-reviewer sonnet --user    (--repo is the default)
-    bash "$MC" unset security-reviewer --user
+    bash "$MC" set --group review fable --user        (or --default)
+    bash "$MC" unset security-reviewer --user         (same targets as set)
     bash "$MC" list
     bash "$MC" validate
   Phase 5 marks an overridden model with * and prints a footnote.
-  Cost: a model override can raise the cost a lot. Fable is estimated at about 2.5 times
-  the Opus rate. The review prints one line before it starts if any override is active.
+  Cost: a model override can raise the cost a lot. Fable is estimated at 12 USD/M
+  (the Opus rate is 8, and the true Fable figure is between 8 and 16). The review prints one line before it starts if any override is active.
   Security: the repo file comes from your own checkout. In --pr mode it is never read from
   the PR under review.
 

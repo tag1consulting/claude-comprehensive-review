@@ -87,7 +87,7 @@ teardown() {
 @test "--update preserves blended_rates" {
   PRICING_MOCK_FILE="${FIX}/model-added.md" "$SCRIPT" --update >/dev/null
   run jq -c '.blended_rates' "$PRICING_SNAPSHOT"
-  [ "$output" = '{"opus":8,"sonnet":4,"haiku":2,"fable":20}' ]
+  [ "$output" = '{"opus":8,"sonnet":4,"haiku":2,"fable":12}' ]
 }
 
 # ---------------------------------------------------------------------------

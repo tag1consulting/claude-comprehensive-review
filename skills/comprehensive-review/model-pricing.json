@@ -1,14 +1,28 @@
 {
   "source": "https://platform.claude.com/docs/en/about-claude/pricing.md",
   "calibrated_on": "2026-09-29",
-  "calibration_note": "blended_rates are USD per 1M reported subagent_tokens. subagent_tokens is the agent's final-turn context size (mostly cache reads), so the rate is far below list price. Calibrated from ~40 subagent transcripts at Opus 5.5 / Sonnet 5.5 / Haiku 4.5 list prices. Measured ranges: Sonnet 2.7-4.5, Opus 5.8-8.7 (one outlier 13.4). Haiku rests on one sample and is set at half the Sonnet rate. The fable rate (added 2026-12-04) is not calibrated from transcripts. It is the Opus rate times 2.5, the Fable 5.1 to Opus 5.5 list-price ratio for input, output and cache writes (cache reads differ by only 1.25), so it is an upper estimate.",
+  "calibration_note": "blended_rates are USD per 1M reported subagent_tokens. subagent_tokens is the agent's final-turn context size (mostly cache reads), so the rate is far below list price. Calibrated from ~40 subagent transcripts at Opus 5.5 / Sonnet 5.5 / Haiku 4.5 list prices. Measured ranges: Sonnet 2.7-4.5, Opus 5.8-8.7 (one outlier 13.4). Haiku rests on one sample and is set at half the Sonnet rate. The fable rate (added 2026-12-04, revised 2026-12-08) is not calibrated from transcripts. Fable 5.2 list prices are 2 times the Opus 5.5 prices for input, output and cache writes, and equal to them for cache reads (0.20 each). The Opus rate is 8, so the Fable rate lies between 8 (all cache reads) and 16 (all other tokens). It is set at 12, the midpoint. Treat it as an estimate inside that range.",
   "blended_rates": {
     "opus": 8,
     "sonnet": 4,
     "haiku": 2,
-    "fable": 20
+    "fable": 12
   },
   "models": {
+    "Claude Fable 5.2": {
+      "input": 8,
+      "cache_write_5m": 10,
+      "cache_write_1h": 16,
+      "cache_hit": 0.20,
+      "output": 40
+    },
+    "Claude Mythos 5.2": {
+      "input": 8,
+      "cache_write_5m": 10,
+      "cache_write_1h": 16,
+      "cache_hit": 0.20,
+      "output": 40
+    },
     "Claude Fable 5.1": {
       "input": 10,
       "cache_write_5m": 12.50,

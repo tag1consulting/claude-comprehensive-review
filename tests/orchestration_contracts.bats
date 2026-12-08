@@ -799,6 +799,42 @@ phase4_flags() {
   grep -q '\* model set by override: <agent>=<model> (<source>)' "$SKILL_MD"
 }
 
+# Run the bash block of step 4c as written in SKILL.md, in a temporary HOME.
+run_step_4c() {
+  local home="$1"
+  local block
+  block=$(awk '/^   MC_SCRIPT=""/ {on=1} on && /^   ```/ {exit} on {print}' "$SKILL_MD")
+  [ -n "$block" ]
+  printf '%s\n' "$block" >"${home}/step-4c.sh"
+  printf 'echo "SCRIPT=${MC_SCRIPT}"\necho "OVERRIDES=${MODEL_OVERRIDES}"\n' >>"${home}/step-4c.sh"
+  env -u CLAUDE_PLUGIN_ROOT -u CLAUDE_DIR HOME="$home" bash "${home}/step-4c.sh"
+}
+
+@test "SKILL.md step 4c: finds model-config.sh in the plugin cache when CLAUDE_PLUGIN_ROOT is unset, highest version first" {
+  home=$(mktemp -d)
+  for v in 1.9.0 1.16.0; do
+    d="${home}/.claude/plugins/cache/tag1consulting/comprehensive-review/${v}/skills/comprehensive-review/scripts"
+    mkdir -p "$d"
+    printf '#!/usr/bin/env bash\necho %s\n' "'{\"code-reviewer\":{\"model\":\"haiku\",\"source\":\"v${v}\"}}'" >"$d/model-config.sh"
+    chmod +x "$d/model-config.sh"
+  done
+  run --separate-stderr run_step_4c "$home"
+  rm -rf "$home"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"/comprehensive-review/1.16.0/skills/comprehensive-review/scripts/model-config.sh"* ]]
+  [[ "$output" == *'"source":"v1.16.0"'* ]]
+  [[ "$stderr" != *"not found"* ]]
+}
+
+@test "SKILL.md step 4c: with no copy of model-config.sh anywhere it warns and keeps MODEL_OVERRIDES empty" {
+  home=$(mktemp -d)
+  run --separate-stderr run_step_4c "$home"
+  rm -rf "$home"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"OVERRIDES={}"* ]]
+  [[ "$stderr" == *"model-config.sh not found"* ]]
+}
+
 @test "model-config.sh: the allowed models are opus, sonnet, haiku and fable" {
   want="opus sonnet haiku fable"
   got=$(grep -E '^ALLOWED_MODELS=' "${SCRIPTS_DIR}/model-config.sh" | sed -E 's/.*\((.*)\).*/\1/')

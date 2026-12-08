@@ -314,6 +314,153 @@ write_user() {
   [[ "$stderr" == *"does not exist"* ]]
 }
 
+# --- Repo root (the repo file is found from any subdirectory) ---
+
+@test "resolve: the repo file is found from a subdirectory of the repo" {
+  git init -q "$WORK/repo"
+  write_repo '{"version":1,"agents":{"blind-hunter":"haiku"}}'
+  mkdir -p "$WORK/repo/sub/deeper"
+  cd "$WORK/repo/sub/deeper"
+  run --separate-stderr "$SCRIPT" resolve
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.["blind-hunter"] == {model: "haiku", source: "repo"}' >/dev/null
+}
+
+@test "set: from a subdirectory of the repo it writes the file at the repo root" {
+  git init -q "$WORK/repo"
+  mkdir -p "$WORK/repo/sub"
+  cd "$WORK/repo/sub"
+  run --separate-stderr "$SCRIPT" set blind-hunter haiku
+  [ "$status" -eq 0 ]
+  [ -f "$REPO_FILE" ]
+  [ ! -e "$WORK/repo/sub/.claude" ]
+  jq -e '.agents["blind-hunter"] == "haiku"' "$REPO_FILE" >/dev/null
+}
+
+@test "resolve: outside a git repo the repo file is read from the current directory" {
+  write_repo '{"version":1,"agents":{"blind-hunter":"haiku"}}'
+  run --separate-stderr "$SCRIPT" resolve
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.["blind-hunter"].source == "repo"' >/dev/null
+}
+
+# --- default and groups ---
+
+@test "resolve: default covers all 12 agents" {
+  write_repo '{"version":1,"default":"sonnet"}'
+  run --separate-stderr "$SCRIPT" resolve
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  echo "$output" | jq -e 'length == 12 and all(.[]; . == {model: "sonnet", source: "repo"})' >/dev/null
+}
+
+@test "resolve: the groups hold every agent exactly once (10 review, 2 support)" {
+  write_user '{"version":1,"groups":{"review":"fable","support":"opus"}}'
+  run --separate-stderr "$SCRIPT" resolve
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  echo "$output" | jq -e 'length == 12' >/dev/null
+  echo "$output" | jq -e '[.[] | select(.model == "fable")] | length == 10' >/dev/null
+  echo "$output" | jq -e '[.[] | select(.model == "opus")] | length == 2' >/dev/null
+  echo "$output" | jq -e '.["pr-summarizer"].model == "opus" and .["issue-linker"].model == "opus"' >/dev/null
+  echo "$output" | jq -e '.["adversarial-general"].model == "fable" and .["code-reviewer"].model == "fable"' >/dev/null
+}
+
+@test "resolve: in one file an agent beats a group and a group beats default" {
+  write_repo '{"version":1,"default":"haiku","groups":{"review":"sonnet"},"agents":{"security-reviewer":"opus"}}'
+  run --separate-stderr "$SCRIPT" resolve
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.["security-reviewer"].model == "opus"' >/dev/null
+  echo "$output" | jq -e '.["blind-hunter"].model == "sonnet"' >/dev/null
+  echo "$output" | jq -e '.["issue-linker"].model == "haiku"' >/dev/null
+}
+
+@test "resolve: a repo default replaces a user entry for one agent (files are layered after the expansion)" {
+  write_user '{"version":1,"agents":{"security-reviewer":"opus"}}'
+  write_repo '{"version":1,"default":"haiku"}'
+  run --separate-stderr "$SCRIPT" resolve
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.["security-reviewer"] == {model: "haiku", source: "repo"}' >/dev/null
+}
+
+@test "resolve: the --model flag beats a repo default and a repo group" {
+  write_repo '{"version":1,"default":"haiku","groups":{"review":"sonnet"}}'
+  run --separate-stderr "$SCRIPT" resolve --model code-reviewer=opus
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.["code-reviewer"] == {model: "opus", source: "flag"}' >/dev/null
+  echo "$output" | jq -e '.["blind-hunter"] == {model: "sonnet", source: "repo"}' >/dev/null
+}
+
+@test "resolve: an unknown group and a bad default model warn, the other entries still apply" {
+  write_repo '{"version":1,"default":"gpt","groups":{"nope":"opus","support":"haiku"},"agents":{"blind-hunter":"sonnet"}}'
+  run --separate-stderr "$SCRIPT" resolve
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"unknown group 'nope'"* ]]
+  [[ "$stderr" == *"invalid model 'gpt' for 'default'"* ]]
+  echo "$output" | jq -e 'length == 3' >/dev/null
+  echo "$output" | jq -e '.["pr-summarizer"].model == "haiku" and .["blind-hunter"].model == "sonnet"' >/dev/null
+}
+
+@test "resolve: a bad model for a group names the group" {
+  write_repo '{"version":1,"groups":{"review":"gpt"}}'
+  run --separate-stderr "$SCRIPT" resolve
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"invalid model 'gpt' for group 'review'"* ]]
+  [ "$output" = "{}" ]
+}
+
+@test "resolve: groups must be an object" {
+  write_repo '{"version":1,"groups":["review"]}'
+  run --separate-stderr "$SCRIPT" resolve
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"not valid JSON"* ]]
+  [ "$output" = "{}" ]
+}
+
+@test "set and unset: --default and --group write and remove the right keys" {
+  run --separate-stderr "$SCRIPT" set --default sonnet
+  [ "$status" -eq 0 ]
+  run --separate-stderr "$SCRIPT" set --group review fable --repo
+  [ "$status" -eq 0 ]
+  jq -e '.default == "sonnet" and .groups.review == "fable" and .version == 1' "$REPO_FILE" >/dev/null
+  run --separate-stderr "$SCRIPT" unset --group review
+  [ "$status" -eq 0 ]
+  jq -e '.default == "sonnet" and (.groups | has("review") | not)' "$REPO_FILE" >/dev/null
+  run --separate-stderr "$SCRIPT" unset --default
+  [ "$status" -eq 0 ]
+  jq -e 'has("default") | not' "$REPO_FILE" >/dev/null
+  run --separate-stderr "$SCRIPT" unset --default
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Nothing to unset"* ]]
+}
+
+@test "set: --group with an unknown group, or with no name, exits 1 and writes nothing" {
+  run --separate-stderr "$SCRIPT" set --group nope opus
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"unknown group 'nope'"* ]]
+  run --separate-stderr "$SCRIPT" set --group
+  [ "$status" -eq 1 ]
+  run --separate-stderr "$SCRIPT" set --default
+  [ "$status" -eq 1 ]
+  run --separate-stderr "$SCRIPT" set --default gpt
+  [ "$status" -eq 1 ]
+  [ ! -e "$REPO_FILE" ]
+}
+
+@test "validate: flags an unknown group and a bad default model" {
+  write_repo '{"version":1,"default":"gpt","groups":{"nope":"opus"}}'
+  run --separate-stderr "$SCRIPT" validate
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"unknown group 'nope'"* ]]
+  [[ "$stderr" == *"invalid model 'gpt' for 'default'"* ]]
+}
+
+@test "validate: a file with only default and groups is valid" {
+  write_repo '{"version":1,"default":"sonnet","groups":{"review":"fable"}}'
+  run --separate-stderr "$SCRIPT" validate
+  [ "$status" -eq 0 ]
+}
+
 @test "usage: an unknown subcommand exits 2" {
   run --separate-stderr "$SCRIPT" bogus
   [ "$status" -eq 2 ]

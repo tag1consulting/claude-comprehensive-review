@@ -6,18 +6,28 @@
 # Usage:
 #   model-config.sh resolve [--model <agent>=<model> ...]
 #   model-config.sh list
-#   model-config.sh set <agent> <model> [--user|--repo]     (default: --repo)
-#   model-config.sh unset <agent> [--user|--repo]           (default: --repo)
+#   model-config.sh set <target> <model> [--user|--repo]    (default: --repo)
+#   model-config.sh unset <target> [--user|--repo]          (default: --repo)
 #   model-config.sh validate [file]
+#
+# <target> is an agent name, "--group <name>" (review or support) or "--default".
 #
 # Config files (JSON, schema version 1):
 #   User:  $HOME/.claude/comprehensive-review/models.json
-#   Repo:  .claude/comprehensive-review/models.json  (relative to the current directory)
-#   Shape: {"version": 1, "agents": {"security-reviewer": "sonnet"}}
+#   Repo:  <repo root>/.claude/comprehensive-review/models.json
+#          (the root from "git rev-parse --show-toplevel", else the current directory)
+#   Shape: {"version": 1, "default": "sonnet",
+#           "groups": {"review": "fable", "support": "opus"},
+#           "agents": {"security-reviewer": "opus"}}
+#   All of "default", "groups" and "agents" are optional.
+#   Groups: review = the 10 review agents, support = pr-summarizer and issue-linker.
 #
 # Precedence, lowest to highest: built-in table in SKILL.md < user file <
-# repo file < --model flags. This script holds only the overrides. The built-in
-# defaults stay in SKILL.md, which is the single source of truth for them.
+# repo file < --model flags. Inside one file, default < group < agent. Each file
+# is expanded to one value for each agent first, then the files are layered, so
+# a repo "default" beats a user entry for one agent. This script holds only the
+# overrides. The built-in defaults stay in SKILL.md, which is the single source
+# of truth for them.
 #
 # Output:
 #   resolve prints one JSON object on stdout. It has one key for each overridden
@@ -38,8 +48,32 @@ ALLOWED_AGENTS=(
   comment-analyzer type-design-analyzer adversarial-general issue-linker
 )
 
+# Groups for the "groups" key. Keep these in step with ALLOWED_AGENTS and with
+# the roster in SKILL.md. tests/orchestration_contracts.bats checks that
+# the two groups together hold every agent exactly once.
+ALLOWED_GROUPS=(review support)
+GROUP_REVIEW=(
+  code-reviewer architecture-reviewer security-reviewer blind-hunter
+  edge-case-hunter silent-failure-hunter pr-test-analyzer comment-analyzer
+  type-design-analyzer adversarial-general
+)
+GROUP_SUPPORT=(pr-summarizer issue-linker)
+
+# Shape check shared by every command. "agents" and "groups" are optional,
+# but when present each must be an object.
+VALID_SHAPE='type == "object"
+  and ((has("agents") | not) or (.agents | type == "object"))
+  and ((has("groups") | not) or (.groups | type == "object"))'
+SHAPE_HINT='{"version":1,"default":"<model>","groups":{...},"agents":{...}}'
+
+# The repo file lives at the repo root, so it is found from any subdirectory.
+# Outside a git repo the current directory stands in for the root. Step 4c of
+# SKILL.md runs this script from the reviewer's own checkout, never from the
+# worktree of a PR under review.
+repo_root() { git rev-parse --show-toplevel 2>/dev/null || pwd; }
+
 USER_FILE="${HOME}/.claude/comprehensive-review/models.json"
-REPO_FILE=".claude/comprehensive-review/models.json"
+REPO_FILE="$(repo_root)/.claude/comprehensive-review/models.json"
 
 warn() { echo "WARNING: $*" >&2; }
 die() { echo "Error: $*" >&2; exit 1; }
@@ -54,18 +88,53 @@ in_list() {
 }
 
 usage() {
-  sed -n '3,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  sed -n '3,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+}
+
+# Print one TSV line for each entry of a config file: kind, key, model. The
+# order is default, then groups, then agents, which is the order of precedence
+# (later lines win). An empty key reads "(empty)" so that read keeps the columns.
+file_entries() {
+  jq -r '
+    def k: if . == "" then "(empty)" else . end;
+    ( if has("default") then ["default", "default", (.default | tostring)] else empty end ),
+    ( (.groups // {}) | to_entries[] | ["group", (.key | k), (.value | tostring)] ),
+    ( (.agents // {}) | to_entries[] | ["agent", (.key | k), (.value | tostring)] )
+    | @tsv' "$1"
+}
+
+# Print the agents an entry applies to, one for each line. Returns 1 when the
+# agent or group name is not known.
+entry_agents() {
+  local kind="$1" key="$2"
+  case "$kind" in
+    default) printf '%s\n' "${ALLOWED_AGENTS[@]}" ;;
+    group)
+      case "$key" in
+        review) printf '%s\n' "${GROUP_REVIEW[@]}" ;;
+        support) printf '%s\n' "${GROUP_SUPPORT[@]}" ;;
+        *) return 1 ;;
+      esac
+      ;;
+    *) in_list "$key" "${ALLOWED_AGENTS[@]}" && printf '%s\n' "$key" ;;
+  esac
+}
+
+# The words that name an entry in a message.
+entry_label() {
+  if [[ "$1" == "group" ]]; then echo "group '$2'"; else echo "'$2'"; fi
 }
 
 # Print the overrides of one config file as a JSON object, one key for each
-# valid agent. Bad entries and bad files give a warning and are skipped.
+# agent. The entries are applied in the order default, group, agent. Bad
+# entries and bad files give a warning and are skipped.
 layer_json() {
-  local file="$1" source="$2" out="{}" agent model
+  local file="$1" source="$2" out="{}" kind key model targets
 
   [[ -f "$file" ]] || { echo "{}"; return 0; }
 
-  if ! jq -e 'type == "object" and (.agents | type == "object")' "$file" >/dev/null 2>&1; then
-    warn "${file}: not valid JSON of the form {\"version\":1,\"agents\":{...}}. Ignoring this file."
+  if ! jq -e "$VALID_SHAPE" "$file" >/dev/null 2>&1; then
+    warn "${file}: not valid JSON of the form ${SHAPE_HINT}. Ignoring this file."
     echo "{}"
     return 0
   fi
@@ -75,18 +144,18 @@ layer_json() {
     return 0
   fi
 
-  while IFS=$'\t' read -r agent model; do
-    if ! in_list "$agent" "${ALLOWED_AGENTS[@]}"; then
-      warn "${file}: unknown agent '${agent}'. Ignoring this entry."
+  while IFS=$'\t' read -r kind key model; do
+    if ! targets=$(entry_agents "$kind" "$key"); then
+      warn "${file}: unknown ${kind} '${key}'. Ignoring this entry."
       continue
     fi
     if ! in_list "$model" "${ALLOWED_MODELS[@]}"; then
-      warn "${file}: invalid model '${model}' for '${agent}' (allowed: ${ALLOWED_MODELS[*]}). Ignoring this entry."
+      warn "${file}: invalid model '${model}' for $(entry_label "$kind" "$key") (allowed: ${ALLOWED_MODELS[*]}). Ignoring this entry."
       continue
     fi
-    out=$(jq -c --arg a "$agent" --arg m "$model" --arg s "$source" \
-      '. + {($a): {model: $m, source: $s}}' <<<"$out")
-  done < <(jq -r '.agents | to_entries[] | [(.key | if . == "" then "(empty)" else . end), (.value | tostring)] | @tsv' "$file")
+    out=$(jq -c --arg t "$targets" --arg m "$model" --arg s "$source" \
+      '. + ([$t | split("\n")[] | select(length > 0) | {(.): {model: $m, source: $s}}] | add)' <<<"$out")
+  done < <(file_entries "$file")
 
   echo "$out"
 }
@@ -153,6 +222,23 @@ target_file() {
   esac
 }
 
+# Read the target of set or unset from the arguments: an agent name,
+# "--group <name>" or "--default". It sets TARGET_KIND, TARGET_KEY and
+# TARGET_SHIFT (how many arguments the target used). An unknown name is an error.
+parse_target() {
+  TARGET_SHIFT=1
+  case "${1:-}" in
+    --default) TARGET_KIND=default TARGET_KEY=default ;;
+    --group) TARGET_KIND=group TARGET_KEY="${2:-}" TARGET_SHIFT=2 ;;
+    *) TARGET_KIND=agent TARGET_KEY="${1:-}" ;;
+  esac
+  [[ -n "$TARGET_KEY" ]] || return 1
+  case "$TARGET_KIND" in
+    group) in_list "$TARGET_KEY" "${ALLOWED_GROUPS[@]}" || die "unknown group '${TARGET_KEY}'. Allowed: ${ALLOWED_GROUPS[*]}" ;;
+    agent) in_list "$TARGET_KEY" "${ALLOWED_AGENTS[@]}" || die "unknown agent '${TARGET_KEY}'. Allowed: ${ALLOWED_AGENTS[*]}" ;;
+  esac
+}
+
 # Write JSON to a file through a temp file in the same directory, so a failed
 # write never leaves a half-written config.
 write_atomic() {
@@ -175,65 +261,79 @@ read_for_edit() {
     echo '{"version":1,"agents":{}}'
     return 0
   fi
-  jq -e 'type == "object" and (.agents | type == "object")' "$file" >/dev/null 2>&1 \
+  jq -e "$VALID_SHAPE" "$file" >/dev/null 2>&1 \
     || die "${file} is not valid. Fix it or run '$0 validate ${file}'. Nothing was changed."
   jq -c '.version = 1' "$file"
 }
 
+# The jq path of the current target, for set and unset.
+target_path() {
+  case "$TARGET_KIND" in
+    default) echo '.default' ;;
+    group) echo '.groups[$k]' ;;
+    *) echo '.agents[$k]' ;;
+  esac
+}
+
 cmd_set() {
-  local agent="${1:-}" model="${2:-}" scope="${3:-}" file content
-  [[ -n "$agent" && -n "$model" ]] || { usage; die "set needs <agent> and <model>."; }
+  local model scope file content path
+  parse_target "$@" || { usage; die "set needs a target (an agent, --group <name> or --default) and a <model>."; }
+  shift "$TARGET_SHIFT" 2>/dev/null || true
+  model="${1:-}" scope="${2:-}"
+  [[ -n "$model" ]] || { usage; die "set needs a target (an agent, --group <name> or --default) and a <model>."; }
   command -v jq >/dev/null 2>&1 || die "jq is required."
-  in_list "$agent" "${ALLOWED_AGENTS[@]}" || die "unknown agent '${agent}'. Allowed: ${ALLOWED_AGENTS[*]}"
   in_list "$model" "${ALLOWED_MODELS[@]}" || die "invalid model '${model}'. Allowed: ${ALLOWED_MODELS[*]}"
   file=$(target_file "$scope")
   content=$(read_for_edit "$file")
-  content=$(jq --arg a "$agent" --arg m "$model" '.agents[$a] = $m' <<<"$content")
+  path=$(target_path)
+  content=$(jq --arg k "$TARGET_KEY" --arg m "$model" "${path} = \$m" <<<"$content")
   write_atomic "$file" "$content"
-  echo "Set ${agent}=${model} in ${file}"
+  echo "Set ${TARGET_KEY}=${model} in ${file}"
 }
 
 cmd_unset() {
-  local agent="${1:-}" scope="${2:-}" file content
-  [[ -n "$agent" ]] || { usage; die "unset needs <agent>."; }
+  local scope file content path
+  parse_target "$@" || { usage; die "unset needs a target (an agent, --group <name> or --default)."; }
+  shift "$TARGET_SHIFT" 2>/dev/null || true
+  scope="${1:-}"
   command -v jq >/dev/null 2>&1 || die "jq is required."
-  in_list "$agent" "${ALLOWED_AGENTS[@]}" || die "unknown agent '${agent}'. Allowed: ${ALLOWED_AGENTS[*]}"
   file=$(target_file "$scope")
   if [[ ! -f "$file" ]]; then
     echo "Nothing to unset: ${file} does not exist."
     return 0
   fi
   content=$(read_for_edit "$file")
-  if ! jq -e --arg a "$agent" '.agents | has($a)' <<<"$content" >/dev/null; then
-    echo "Nothing to unset: ${agent} is not set in ${file}."
+  path=$(target_path)
+  if ! jq -e --arg k "$TARGET_KEY" "${path} != null" <<<"$content" >/dev/null; then
+    echo "Nothing to unset: ${TARGET_KEY} is not set in ${file}."
     return 0
   fi
-  content=$(jq --arg a "$agent" 'del(.agents[$a])' <<<"$content")
+  content=$(jq --arg k "$TARGET_KEY" "del(${path})" <<<"$content")
   write_atomic "$file" "$content"
-  echo "Unset ${agent} in ${file}"
+  echo "Unset ${TARGET_KEY} in ${file}"
 }
 
 # Strict check of one file. Prints each problem and returns the problem count.
 check_file() {
-  local file="$1" problems=0 agent model
+  local file="$1" problems=0 kind key model
 
-  if ! jq -e 'type == "object" and (.agents | type == "object")' "$file" >/dev/null 2>&1; then
-    echo "${file}: not valid JSON of the form {\"version\":1,\"agents\":{...}}" >&2
+  if ! jq -e "$VALID_SHAPE" "$file" >/dev/null 2>&1; then
+    echo "${file}: not valid JSON of the form ${SHAPE_HINT}" >&2
     return 1
   fi
   if ! jq -e '(.version // 1) == 1' "$file" >/dev/null 2>&1; then
     echo "${file}: unsupported version (expected 1)" >&2
     return 1
   fi
-  while IFS=$'\t' read -r agent model; do
-    if ! in_list "$agent" "${ALLOWED_AGENTS[@]}"; then
-      echo "${file}: unknown agent '${agent}'" >&2
+  while IFS=$'\t' read -r kind key model; do
+    if ! entry_agents "$kind" "$key" >/dev/null; then
+      echo "${file}: unknown ${kind} '${key}'" >&2
       problems=$((problems + 1))
     elif ! in_list "$model" "${ALLOWED_MODELS[@]}"; then
-      echo "${file}: invalid model '${model}' for '${agent}' (allowed: ${ALLOWED_MODELS[*]})" >&2
+      echo "${file}: invalid model '${model}' for $(entry_label "$kind" "$key") (allowed: ${ALLOWED_MODELS[*]})" >&2
       problems=$((problems + 1))
     fi
-  done < <(jq -r '.agents | to_entries[] | [(.key | if . == "" then "(empty)" else . end), (.value | tostring)] | @tsv' "$file")
+  done < <(file_entries "$file")
   [[ "$problems" -eq 0 ]]
 }
 
