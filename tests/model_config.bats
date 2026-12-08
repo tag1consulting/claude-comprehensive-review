@@ -585,6 +585,46 @@ write_user() {
   echo "$output" | jq -e '.["blind-hunter"] == {model: "sonnet", source: "flag"} and (has("code-reviewer") | not)' >/dev/null
 }
 
+@test "resolve: a --model followed by an unknown flag names that flag" {
+  run --separate-stderr "$SCRIPT" resolve --model --x=haiku
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"the next argument is '--x=haiku'"* ]]
+  [ "$output" = "{}" ]
+}
+
+@test "set: a symbolic link is refused, and the link and its target stay as they were" {
+  mkdir -p "$WORK/dot" "$(dirname "$REPO_FILE")"
+  printf '%s\n' '{"version":1,"agents":{}}' >"$WORK/dot/models.json"
+  chmod 600 "$WORK/dot/models.json"
+  ln -s "$WORK/dot/models.json" "$REPO_FILE"
+  before=$(cat "$WORK/dot/models.json")
+  run --separate-stderr "$SCRIPT" set code-reviewer haiku
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"symbolic link"* ]]
+  [ -L "$REPO_FILE" ]
+  [ "$(cat "$WORK/dot/models.json")" = "$before" ]
+  run --separate-stderr "$SCRIPT" unset code-reviewer
+  [ "$status" -eq 1 ]
+  [ -L "$REPO_FILE" ]
+}
+
+@test "resolve: a symbolic link to a valid file is still read" {
+  mkdir -p "$WORK/dot" "$(dirname "$REPO_FILE")"
+  printf '%s\n' '{"version":1,"agents":{"blind-hunter":"haiku"}}' >"$WORK/dot/models.json"
+  ln -s "$WORK/dot/models.json" "$REPO_FILE"
+  run --separate-stderr "$SCRIPT" resolve
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.["blind-hunter"].model == "haiku"' >/dev/null
+}
+
+@test "set: a replaced file is never left world-writable, even when it was" {
+  write_repo '{"version":1,"agents":{}}'
+  chmod 666 "$REPO_FILE"
+  run --separate-stderr "$SCRIPT" set code-reviewer haiku
+  [ "$status" -eq 0 ]
+  [ "$(stat -c %a "$REPO_FILE" 2>/dev/null || stat -f %Lp "$REPO_FILE")" = "664" ]
+}
+
 @test "usage: an unknown subcommand exits 2" {
   run --separate-stderr "$SCRIPT" bogus
   [ "$status" -eq 2 ]

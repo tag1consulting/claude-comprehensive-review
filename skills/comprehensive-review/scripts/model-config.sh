@@ -187,8 +187,13 @@ cmd_resolve() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --model)
-        if [[ $# -lt 2 || "$2" == --* ]]; then
+        if [[ $# -lt 2 ]]; then
           warn "--model needs a value of the form <agent>=<model>. Ignoring."
+          shift
+          continue
+        fi
+        if [[ "$2" == --* ]]; then
+          warn "--model needs a value of the form <agent>=<model>, but the next argument is '$2'. Ignoring --model."
           shift
           continue
         fi
@@ -282,9 +287,15 @@ write_atomic() {
   fi
   # mktemp makes a file with mode 0600. Give the new file the mode of the file
   # it replaces, or the mode that the umask allows for a new file. The stat
-  # option differs between GNU (-c %a) and BSD or macOS (-f %Lp).
-  mode=$(stat -c %a "$file" 2>/dev/null || stat -f %Lp "$file" 2>/dev/null || true)
-  [[ -n "$mode" ]] || mode=$(printf '%o' $((0666 & ~$(umask))))
+  # option differs between GNU (-c %a) and BSD or macOS (-f %Lp). -L follows a
+  # link. The mode is masked with 0664, so the new file is never world-writable
+  # and never keeps an execute or setuid bit.
+  mode=$(stat -L -c %a "$file" 2>/dev/null || stat -L -f %Lp "$file" 2>/dev/null || true)
+  if [[ -n "$mode" ]]; then
+    mode=$(printf '%o' $((0$mode & 0664)))
+  else
+    mode=$(printf '%o' $((0666 & ~$(umask))))
+  fi
   chmod "$mode" "$tmp" 2>/dev/null || warn "could not set the mode of ${file}."
   mv "$tmp" "$file"
 }
@@ -298,6 +309,8 @@ read_for_edit() {
     echo '{"version":1,"agents":{}}'
     return 0
   fi
+  [[ ! -L "$file" ]] \
+    || die "${file} is a symbolic link. set and unset would replace it with a regular file and leave its target as it was. Edit the target by hand or remove the link. Nothing was changed."
   jq -e "($VALID_SHAPE) and ((.version // 1) == 1)" "$file" >/dev/null 2>&1 \
     || die "${file} is not valid or has an unsupported version (expected 1). Fix it or run '$0 validate ${file}'. Nothing was changed."
   jq -c '.version = 1' "$file"
