@@ -835,6 +835,10 @@ run_step_4c() {
   [[ "$stderr" == *"model-config.sh not found"* ]]
 }
 
+@test "model-config.sh is executable, because step 4c only selects a candidate that passes -x" {
+  [ -x "${SCRIPTS_DIR}/model-config.sh" ]
+}
+
 @test "model-config.sh: the allowed models are opus, sonnet, haiku and fable" {
   want="opus sonnet haiku fable"
   got=$(grep -E '^ALLOWED_MODELS=' "${SCRIPTS_DIR}/model-config.sh" | sed -E 's/.*\((.*)\).*/\1/')
