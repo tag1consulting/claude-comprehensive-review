@@ -751,3 +751,141 @@ phase4_flags() {
   [ "$status" -eq 0 ]
   echo "$output" | jq -e '.[0].category == "dependency-cve"' >/dev/null
 }
+
+# ---------------------------------------------------------------------------
+# Per-agent model overrides (issue #172)
+# ---------------------------------------------------------------------------
+
+@test "SKILL.md: --model is parsed in Phase 0, listed in argument-hint and in the mode table" {
+  grep -q '^argument-hint:.*\[--model <agent>=<model>\]' "$SKILL_MD"
+  grep -q 'Extract every `--model <agent>=<model>` pair' "$SKILL_MD"
+  grep -q '^| `--model <agent>=<model>` |' "$SKILL_MD"
+}
+
+@test "SKILL.md: Phase 0 step 4c resolves overrides with model-config.sh and never fails the review" {
+  step=$(awk '/^4c\. \*\*Resolve model overrides\*\*/{f=1} /^5\. \*\*Read project context/{f=0} f' "$SKILL_MD")
+  [ -n "$step" ]
+  [[ "$step" == *"model-config.sh"* ]]
+  [[ "$step" == *'MODEL_OVERRIDES="{}"'* ]]
+  [[ "$step" == *"This step never stops a review"* ]]
+}
+
+@test "SKILL.md: step 4c reads the repo models.json from the reviewer's checkout, not the PR worktree" {
+  step=$(awk '/^4c\. \*\*Resolve model overrides\*\*/{f=1} /^5\. \*\*Read project context/{f=0} f' "$SKILL_MD")
+  [[ "$step" == *'never from inside `$WORKTREE_PATH`'* ]]
+  [[ "$step" == *"a PR under review cannot choose its own models"* ]]
+}
+
+@test "SKILL.md: step 4c prints the override banner and warns when the diff edits models.json" {
+  step=$(awk '/^4c\. \*\*Resolve model overrides\*\*/{f=1} /^5\. \*\*Read project context/{f=0} f' "$SKILL_MD")
+  [[ "$step" == *"Model overrides: <agent>=<model> (<source>)"* ]]
+  [[ "$step" == *"the reviewed change edits .claude/comprehensive-review/models.json"* ]]
+  [[ "$step" == *"(used only by agents that run in this mode)"* ]]
+}
+
+@test "SKILL.md: an override beats the table, --depth deep and TIER=tiny, and changes no skip rule" {
+  rule=$(grep -F '**User overrides**' "$SKILL_MD")
+  [ -n "$rule" ]
+  [[ "$rule" == *"replaces the model from this table, the \`--depth deep\` promotion and the TIER=tiny model swap"* ]]
+  [[ "$rule" == *"does not change which agents run"* ]]
+  grep -q 'A user override (see above) still wins over the model column of this table' "$SKILL_MD"
+}
+
+@test "SKILL.md: the CVE reachability pass honors the security-reviewer override" {
+  grep -q 'or the security-reviewer override from `MODEL_OVERRIDES`' "$SKILL_MD"
+}
+
+@test "SKILL.md: Phase 5 marks overridden models with an asterisk and a footnote" {
+  grep -q 'Overridden models:' "$SKILL_MD"
+  grep -q '\* model set by override: <agent>=<model> (<source>)' "$SKILL_MD"
+}
+
+# Run the bash block of step 4c as written in SKILL.md, in a temporary HOME.
+run_step_4c() {
+  local home="$1" flags="${2:-}"
+  local block
+  block=$(awk '/^   MC_SCRIPT=""/ {on=1} on && /^   ```/ {exit} on {print}' "$SKILL_MD")
+  [ -n "$block" ]
+  # The orchestrator sets MODEL_FLAGS on its own line of the block.
+  block=${block//'MODEL_FLAGS=""'/"MODEL_FLAGS=\"${flags}\""}
+  printf '%s\n' "$block" >"${home}/step-4c.sh"
+  printf 'echo "SCRIPT=${MC_SCRIPT}"\necho "OVERRIDES=${MODEL_OVERRIDES}"\n' >>"${home}/step-4c.sh"
+  env -u CLAUDE_PLUGIN_ROOT -u CLAUDE_DIR HOME="$home" bash "${home}/step-4c.sh"
+}
+
+@test "SKILL.md step 4c: finds model-config.sh in the plugin cache when CLAUDE_PLUGIN_ROOT is unset, highest version first" {
+  home=$(mktemp -d)
+  for v in 1.9.0 1.16.0; do
+    d="${home}/.claude/plugins/cache/tag1consulting/comprehensive-review/${v}/skills/comprehensive-review/scripts"
+    mkdir -p "$d"
+    printf '#!/usr/bin/env bash\necho %s\n' "'{\"code-reviewer\":{\"model\":\"haiku\",\"source\":\"v${v}\"}}'" >"$d/model-config.sh"
+    chmod +x "$d/model-config.sh"
+  done
+  run --separate-stderr run_step_4c "$home"
+  rm -rf "$home"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"/comprehensive-review/1.16.0/skills/comprehensive-review/scripts/model-config.sh"* ]]
+  [[ "$output" == *'"source":"v1.16.0"'* ]]
+  [[ "$stderr" != *"not found"* ]]
+  [[ "$stderr" == *"taken from the plugin cache"*"/1.16.0/"* ]]
+}
+
+# A fake model-config.sh that prints the arguments it gets, one in brackets each.
+fake_mc_args() {
+  local home="$1" d
+  d="${home}/.claude/plugins/cache/tag1consulting/comprehensive-review/1.0.0/skills/comprehensive-review/scripts"
+  mkdir -p "$d"
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do printf "[%%s]" "$a"; done; echo\n' >"$d/model-config.sh"
+  chmod +x "$d/model-config.sh"
+}
+
+@test "SKILL.md step 4c: with no --model flags the block passes only resolve, never a placeholder" {
+  home=$(mktemp -d)
+  fake_mc_args "$home"
+  run --separate-stderr run_step_4c "$home" ""
+  rm -rf "$home"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"OVERRIDES=[resolve]"* ]]
+  [[ "$output" != *"<agent>"* ]]
+}
+
+@test "SKILL.md step 4c: each line of MODEL_FLAGS becomes one --model argument" {
+  home=$(mktemp -d)
+  fake_mc_args "$home"
+  run --separate-stderr run_step_4c "$home" $'code-reviewer=haiku\nblind-hunter=sonnet'
+  rm -rf "$home"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"OVERRIDES=[resolve][--model][code-reviewer=haiku][--model][blind-hunter=sonnet]"* ]]
+}
+
+@test "SKILL.md step 4c: with no copy of model-config.sh anywhere it warns and keeps MODEL_OVERRIDES empty" {
+  home=$(mktemp -d)
+  run --separate-stderr run_step_4c "$home"
+  rm -rf "$home"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"OVERRIDES={}"* ]]
+  [[ "$stderr" == *"model-config.sh not found"* ]]
+}
+
+@test "model-config.sh is executable, because step 4c only selects a candidate that passes -x" {
+  [ -x "${SCRIPTS_DIR}/model-config.sh" ]
+}
+
+@test "model-config.sh: the allowed models are opus, sonnet, haiku and fable" {
+  want="opus sonnet haiku fable"
+  got=$(grep -E '^ALLOWED_MODELS=' "${SCRIPTS_DIR}/model-config.sh" | sed -E 's/.*\((.*)\).*/\1/')
+  [ "$got" = "$want" ]
+}
+
+@test "README.md, HELP.md, docs/usage.md: document --model" {
+  grep -q '^| `--model <agent>=<model>` |' "$README_MD"
+  grep -q '^  --model <agent>=<model> ' "$HELP_MD"
+  grep -q '^| `--model <agent>=<model>` |' "${SCRIPTS_DIR}/../../../docs/usage.md"
+  grep -q '^### Model overrides' "$README_MD"
+  grep -q '^Model overrides$' "$HELP_MD"
+}
+
+@test "CLAUDE.md: the file layout lists model-config.sh and the editing guidelines name the repo-file rule" {
+  grep -q 'scripts/model-config.sh  ' "$CLAUDE_MD"
+  grep -q 'never from the `--pr` worktree' "$CLAUDE_MD"
+}

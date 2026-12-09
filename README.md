@@ -211,6 +211,7 @@ Run from any git repository, on the branch you want to review:
 | `--no-mem` | Disable claude-mem integration (auto-detected when available) |
 | `--no-suppress` | Disable all suppression rules (useful for debugging / audit runs where you want to see every finding) |
 | `--no-cost` | Hide the cost figures in the Phase 5 table: it keeps the Agent, Model and Tools columns and drops the Tokens and Est. Cost columns, the totals and the Sonnet tip. Analysis and agent selection are unchanged. |
+| `--model <agent>=<model>` | Run one agent on a different model (`opus`, `sonnet`, `haiku` or `fable`). Repeatable. Wins over config files, `--depth deep` and the TIER=tiny model swap. It does not change which agents run. See [Model overrides](#model-overrides). |
 | `--min-confidence <N>` | Filter findings below this confidence threshold (0–100; default: 75; 0 disables filtering). Applied before suppression rules. |
 | `--output-file <path>` | Write Block A + Block B to a markdown file during Phase 5. Avoids re-running the review in a fresh session just to save the output. |
 
@@ -330,6 +331,58 @@ The orchestrator itself follows a separate set of rules (in `SKILL.md` "Orchestr
 ## Agent roster
 
 Opus agents (`architecture-reviewer`, `security-reviewer`) use the `opus` alias, which the Claude Code harness resolves to the current Opus model at spawn time. In `--depth deep` mode, `blind-hunter` and `edge-case-hunter` also resolve to the `opus` alias. The spawn indicator shown by Claude Code displays the resolved version for each subagent.
+
+### Model overrides
+
+Each agent has a default model (see the table below). You can change the model for any one agent. There are four sources. A source later in this list wins over an earlier one:
+
+1. The built-in table in `SKILL.md`.
+2. The user file `~/.claude/comprehensive-review/models.json` (all repos).
+3. The repo file `.claude/comprehensive-review/models.json` (one repo).
+4. The `--model <agent>=<model>` flag (one run).
+
+```json
+{"version": 1, "agents": {"security-reviewer": "sonnet", "blind-hunter": "haiku"}}
+```
+
+To set many agents at once, use `default` and `groups`. All three keys (`default`, `groups`, `agents`) are optional:
+
+```json
+{
+  "version": 1,
+  "default": "sonnet",
+  "groups": {"review": "fable", "support": "opus"},
+  "agents": {"security-reviewer": "opus"}
+}
+```
+
+- `default` is the model for every agent.
+- `review` is the 10 review agents (`code-reviewer`, `architecture-reviewer`, `security-reviewer`, `blind-hunter`, `edge-case-hunter`, `silent-failure-hunter`, `pr-test-analyzer`, `comment-analyzer`, `type-design-analyzer` and `adversarial-general`). `support` is `pr-summarizer` and `issue-linker`.
+- For one agent, the most specific entry wins, in any file: an `agents` entry beats a group, and a group beats `default`. In the example, `security-reviewer` runs on `opus`, the other review agents run on `fable`, and the two support agents run on `opus`.
+- When two entries are equally specific, the later source wins: the repo file beats the user file, and the `--model` flag beats both. So a `default` in the repo file never replaces an `agents` entry or a group in your user file. It only fills the agents that no more specific entry covers.
+- The `--model` flag takes one agent at a time. It does not take groups.
+
+Allowed models are `opus`, `sonnet`, `haiku` and `fable`. Allowed agents are the 12 agents in the roster. A bad agent, group, model or file gives a warning and the review continues without that entry.
+
+An override changes only the model. It does not change which agents run. It wins over `--depth deep` and over the TIER=tiny model swap. Phase 5 marks an overridden model with `*` and prints a footnote.
+
+Manage the files with the helper script, or edit the JSON by hand:
+
+```bash
+MC=$(ls -d ~/.claude/plugins/cache/tag1consulting/comprehensive-review/*/skills/comprehensive-review/scripts/model-config.sh | sort -V | tail -1)
+bash "$MC" set security-reviewer sonnet --user   # --repo is the default
+bash "$MC" set --group review fable --user      # a group: review or support
+bash "$MC" set --default sonnet                 # every agent
+bash "$MC" unset security-reviewer --user       # unset takes the same targets
+bash "$MC" list        # effective overrides and where each one comes from
+bash "$MC" validate    # exit 1 on a bad file
+```
+
+The repo file is always at the repo root, so the commands give the same result from any subdirectory. Outside a git repo, the current directory is used.
+
+**Cost:** a model override can raise the cost of a review. The cost table estimates Fable at 12 USD per million tokens, 1.5 times the Opus rate. The true figure lies between 8 and 16, and nobody measured it. The review prints `Model overrides: ...` before it starts if any override is active.
+
+**Security:** the repo file is read from your own checkout. In `--pr` mode it is never read from the PR under review, so a PR cannot choose its own models. The review prints a warning if the change under review edits the file.
 
 ### Full run
 
@@ -530,6 +583,7 @@ Run this skill on **Sonnet** — the orchestrator does structured workflow coord
 **Cost-saving options:**
 - `--quick`: skips architecture-reviewer, security-reviewer, and four other agents. Roughly 60–80% cheaper.
 - `--depth normal` (default): Opus reserved for 2 agents. `--depth deep` promotes 2 more to Opus and roughly doubles cost.
+- `--model <agent>=<model>` or a `models.json` file: move an agent to a cheaper model. Moving an agent to `opus` or `fable` raises cost.
 - `--output-file <path>`: writes the report to disk during the review session, avoiding a separate follow-up request against a large accumulated context.
 
 ## Token efficiency

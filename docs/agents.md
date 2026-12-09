@@ -31,6 +31,8 @@ The skill coordinates two groups of agents: custom agents owned and distributed 
 
 Opus agents (`architecture-reviewer`, `security-reviewer`) use the `opus` alias, which Claude Code resolves to the current Opus model at spawn time. In `--depth deep` mode, `blind-hunter` and `edge-case-hunter` also run on Opus.
 
+The models in the tables on this page are the defaults. You can change the model for any agent with the `--model <agent>=<model>` flag or a `models.json` file. See the README section "Model overrides".
+
 ## Quick mode roster
 
 `--quick` skips the two Opus agents, both BMAD-inspired agents, and the lower-value conditional agents:
